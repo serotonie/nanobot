@@ -561,7 +561,7 @@ function ToolsPanel({
           return (
             <div
               key={toolName}
-              className="flex min-h-11 items-center gap-3 border-b border-border/45 px-3.5 py-2.5 transition-colors last:border-b-0 settings-hover has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring"
+              className="flex min-h-11 items-center gap-3 border-b border-border/45 px-3.5 py-2.5 transition-colors last:border-b-0 settings-hover has-focus-visible:ring-2 has-focus-visible:ring-inset has-focus-visible:ring-ring"
             >
               <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
               <span className="relative h-5 w-5 shrink-0">

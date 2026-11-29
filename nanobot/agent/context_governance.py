@@ -21,6 +21,7 @@ from uuid import uuid4
 from loguru import logger
 
 from nanobot.agent.context import TranscriptInput
+from nanobot.context_sources import drain_system_sources
 from nanobot.events import NO_EVENTS, ContextCompactionEvent, EventSink
 from nanobot.providers.base import (
     CONTEXT_SAFETY_BUFFER,
@@ -256,6 +257,13 @@ class ModelRequestState:
     provider_compaction_applied: bool = False
     compacted_tool_results: set[str] = field(default_factory=set)
     events: EventSink = NO_EVENTS
+    request_run_id: str = field(default_factory=lambda: uuid4().hex)
+    request_sequence: int = 0
+    request_usage: LLMUsage | None = None
+    # Current response targets, shared by requests that recover the same answer.
+    response_input_ids: tuple[str, ...] = ()
+    # Reported usage per runner round; recovery requests update the same slot.
+    recent_round_usages: list[LLMUsage | None] = field(default_factory=list)
 
 
 class ContextGovernor:
@@ -652,7 +660,6 @@ class ContextGovernor:
                     source=_source,
                 )
 
-            compaction.active_summary = summary
             # Fresh user input defines the next task. Only ongoing work without
             # new user input needs a temporary instruction to resume after H is replaced.
             continuation = (
@@ -688,6 +695,7 @@ class ContextGovernor:
             # establish a new provider-owned state at the rewritten boundary.
             state.conversation.replace_transcript(compaction.raw_messages)
             state.usage = None
+            compaction.active_summary = summary
             compaction.summary_checkpoint = SessionSummaryCheckpoint(
                 summary=summary,
                 transcript_boundary=compaction.raw_accepted_boundary,
@@ -701,14 +709,41 @@ class ContextGovernor:
                 ),
             )
             raise
-        await state.events.emit(
-            ContextCompactionEvent(
-                compaction_id=compaction_id,
-                phase="succeeded",
-                reason="context_pressure",
-            ),
-        )
+        async def publish_success() -> None:
+            if (sources := drain_system_sources()) is not None:
+                await state.events.emit(sources)
+            await state.events.emit(
+                ContextCompactionEvent(
+                    compaction_id=compaction_id,
+                    phase="succeeded",
+                    reason="context_pressure",
+                ),
+            )
+
+        await shield_and_drain(publish_success())
         return prepared
+
+    async def compact_rejected_request(
+        self,
+        state: ModelRequestState,
+        messages: list[dict[str, Any]],
+        *,
+        tool_definitions: list[dict[str, Any]] | None,
+    ) -> list[dict[str, Any]]:
+        """Compact after an authoritative overflow missed by local estimation."""
+        estimated, _ = await self.prepare_in_background(
+            estimate_prompt_tokens_chain,
+            state.config.provider, state.config.model, messages, tool_definitions,
+        )
+        logger.warning(
+            "Compacting context after provider input overflow for {}",
+            state.config.session_key or "default",
+        )
+        return await self._compact_request_history(
+            state, state.compaction, messages,
+            (estimated, "provider context rejection"),
+            tool_definitions=tool_definitions,
+        )
 
     async def prepare_request(
         self,

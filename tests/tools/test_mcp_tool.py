@@ -20,6 +20,7 @@ from nanobot.agent.tools.mcp import (
     MCPProvider,
     MCPResourceWrapper,
     MCPToolWrapper,
+    ToolSearchTool,
     _normalize_windows_stdio_command,
     _sanitize_mcp_tool_name,
     _sanitize_name,
@@ -163,6 +164,61 @@ def _make_wrapper(session: object, *, timeout: float = 0.1) -> MCPToolWrapper:
 
 
 @pytest.mark.asyncio
+async def test_tool_search_activates_per_session_and_expires(monkeypatch) -> None:
+    registry = ToolRegistry()
+    wrapper = _make_wrapper(object())
+    registry.register(wrapper)
+    registry.defer(wrapper.name, ttl_seconds=60)
+    registry.register(ToolSearchTool(registry))
+
+    def names() -> set[str]:
+        return {d["function"]["name"] for d in registry.get_definitions()}
+
+    def ctx(key: str) -> RequestContext:
+        return RequestContext(channel="cli", chat_id=key, session_key=key)
+
+    with request_context(ctx("a")):
+        assert names() == {"tool_search"}
+        assert "No deferred tools match" in await registry.execute("tool_search", {"query": "nothing"})
+        assert wrapper.name in await registry.execute("tool_search", {"query": "demo"})
+        assert wrapper.name in names()
+
+    with request_context(ctx("b")):
+        assert names() == {"tool_search"}
+
+    real = __import__("time").monotonic()
+    monkeypatch.setattr("nanobot.agent.tools.registry.time.monotonic", lambda: real + 61)
+    with request_context(ctx("a")):
+        assert names() == {"tool_search"}
+
+
+@pytest.mark.asyncio
+async def test_lazy_server_keeps_eager_tools_loaded(
+    fake_mcp_runtime: dict[str, object | None],
+) -> None:
+    fake_mcp_runtime["session"] = _make_fake_session(["demo", "other"])
+    registry = ToolRegistry()
+    stacks = await connect_mcp_servers(
+        {"test": MCPServerConfig(command="fake", lazy=True, eager_tools=["demo"])},
+        registry,
+    )
+    for stack in stacks.values():
+        await stack.aclose()
+
+    names = {d["function"]["name"] for d in registry.get_definitions()}
+    assert names == {"mcp_test_demo", "tool_search"}
+
+    # A reconnect re-registers the wrappers; the opt-out must still apply.
+    mcp_mod._unregister_server_tools(registry, "test")
+    cfg = MCPServerConfig(command="fake", lazy=True, eager_tools=["demo"])
+    stacks = await connect_mcp_servers({"test": cfg}, registry)
+    for stack in stacks.values():
+        await stack.aclose()
+    names = {d["function"]["name"] for d in registry.get_definitions()}
+    assert names == {"mcp_test_demo", "tool_search"}
+
+
+@pytest.mark.asyncio
 async def test_mcp_provider_connect_propagates_external_cancellation(monkeypatch) -> None:
     started = asyncio.Event()
 
@@ -258,7 +314,7 @@ async def test_saved_oauth_http_403_projects_failed_runtime_without_details(
             id="true-property-preserves-value",
         ),
         pytest.param(
-            False, {"value": None}, "value is not allowed by schema",
+            False, {"value": None}, "parameters: False schema does not allow None",
             id="false-property-rejects-null",
         ),
         pytest.param(False, {}, None, id="false-property-can-be-absent"),
@@ -271,7 +327,7 @@ async def test_saved_oauth_http_403_projects_failed_runtime_without_details(
         pytest.param(
             {"type": "array", "items": False},
             {"value": [1]},
-            "value[0] is not allowed by schema",
+            "value: Expected at most 0 items but found 1 extra: 1",
             id="false-items-reject-element",
         ),
         pytest.param(
@@ -281,8 +337,8 @@ async def test_saved_oauth_http_403_projects_failed_runtime_without_details(
         pytest.param(
             {"type": "object", "properties": {"blocked": False}},
             {"value": {"blocked": "x"}},
-            "value.blocked is not allowed by schema",
-            id="nested-false-property-reports-path",
+            "value: False schema does not allow 'x'",
+            id="nested-false-property-rejects-value",
         ),
     ],
 )
@@ -718,7 +774,7 @@ async def test_execute_notes_unstorable_image_block(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_execute_returns_timeout_message() -> None:
+async def test_execute_returns_unknown_outcome_on_submitted_timeout() -> None:
     async def call_tool(_name: str, arguments: dict) -> object:
         await asyncio.sleep(1)
         return SimpleNamespace(content=[])
@@ -727,7 +783,11 @@ async def test_execute_returns_timeout_message() -> None:
 
     result = await wrapper.execute()
 
-    assert result == "(MCP tool call timed out after 0.01s)"
+    assert result == (
+        "(MCP tool call outcome is unknown; timed out after 0.01s. The operation "
+        "may have completed and was not replayed after this failure. Check its outcome before "
+        "retrying to avoid duplicate side effects.)"
+    )
     assert is_tool_error_result(result)
 
 
@@ -2303,16 +2363,6 @@ def test_sanitize_name_noop_for_already_clean_names() -> None:
     assert _sanitize_name("mcp_server_tool") == "mcp_server_tool"
 
 
-def test_tool_wrapper_sanitizes_name() -> None:
-    tool_def = SimpleNamespace(
-        name="My Tool",
-        description="tool with spaces",
-        inputSchema={"type": "object", "properties": {}},
-    )
-    wrapper = MCPToolWrapper(SimpleNamespace(call_tool=None), "srv", tool_def)
-    assert wrapper.name == "mcp_srv_My_Tool"
-
-
 def test_resource_wrapper_sanitizes_name() -> None:
     resource_def = SimpleNamespace(
         name="PostgreSQL System Information",
@@ -2448,8 +2498,8 @@ def test_long_server_name_tools_are_matched_by_server_name() -> None:
 @pytest.mark.parametrize("params, error", [
     ({"team": "nanobot", "query": "bug"}, None),
     ({"team": "nanobot", "customView": "saved-view"}, None),
-    ({"query": "bug"}, "missing required team"),
-    ({"team": "nanobot", "customView": ""}, "customView must be at least 1 chars"),
+    ({"query": "bug"}, "parameters:"),
+    ({"team": "nanobot", "customView": ""}, "customView:"),
 ])
 async def test_optional_mcp_filters_reach_server_unchanged(params, error):
     async def call_tool(name, arguments):

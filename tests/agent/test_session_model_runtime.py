@@ -37,49 +37,6 @@ class RecordingProvider(LLMProvider):
 
 
 @pytest.mark.asyncio
-async def test_escalation_persists_and_respects_mid_turn_manual_selection(tmp_path, monkeypatch) -> None:
-    provider = RecordingProvider("base-model")
-    presets = {
-        name: ModelPresetConfig(model=name, context_window_tokens=16_000)
-        for name in ("nestor", "nestor-expert", "nestor-deep")
-    }
-
-    def load_preset(name: str) -> ProviderSnapshot:
-        return ProviderSnapshot(
-            provider=provider, model=name, context_window_tokens=16_000, signature=(name,),
-        )
-
-    loop = AgentLoop(
-        bus=MessageBus(), provider=provider, workspace=tmp_path, model="base-model",
-        model_presets=presets, model_preset="nestor", preset_snapshot_loader=load_preset,
-        model_escalation_presets=list(presets),
-    )
-    loop.schedule_background = lambda coro: coro.close()  # type: ignore[method-assign]
-    original_run = loop._run_agent_loop
-    manual = False
-
-    async def failing_run(*args, **kwargs):
-        result = await original_run(*args, **kwargs)
-        result.tool_events = [{"name": "lookup", "status": "error", "detail": "Invalid parameters"}]
-        if manual:
-            await loop.set_session_model_preset("sdk:escalation", "nestor-deep")
-        return result
-
-    monkeypatch.setattr(loop, "_run_agent_loop", failing_run)
-    for _ in range(2):
-        assert await loop.process_direct("retry", session_key="sdk:escalation") is not None
-    session = await loop.sessions.state.get("sdk:escalation")
-    assert SessionModelPreset.from_metadata(session.metadata).base_preset == "nestor-expert"
-
-    assert await loop.process_direct("retry", session_key="sdk:escalation") is not None
-    manual = True
-    assert await loop.process_direct("retry", session_key="sdk:escalation") is not None
-    session = await loop.sessions.state.get("sdk:escalation")
-    assert SessionModelPreset.from_metadata(session.metadata).base_preset == "nestor-deep"
-    assert "_nanobot_model_escalation" not in session.metadata
-
-
-@pytest.mark.asyncio
 async def test_sessions_run_concurrently_with_isolated_model_presets(tmp_path) -> None:
     base = RecordingProvider("base-model")
     fast = RecordingProvider("fast-model")

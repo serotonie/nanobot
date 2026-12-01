@@ -19,6 +19,10 @@ from loguru import logger
 
 from nanobot.agent import context as agent_context
 from nanobot.agent import model_presets as preset_helpers
+from nanobot.agent.model_escalation import (
+    AUTO_MODEL_ESCALATION_METADATA_KEY,
+    update_model_escalation,
+)
 from nanobot.agent.autocompact import AutoCompact
 from nanobot.agent.context import ContextBuilder, PersistedPromptContextResolver, TranscriptInput
 from nanobot.agent.cron_turns import CronTurnCoordinator
@@ -271,6 +275,7 @@ class AgentLoop:
 
     _RUNTIME_CHECKPOINT_KEY = "runtime_checkpoint"
     _PENDING_USER_TURN_KEY = "pending_user_turn"
+    _MODEL_ESCALATION_KEY = AUTO_MODEL_ESCALATION_METADATA_KEY
     _PROVIDER_STATE_CHECKPOINT_VERSION_KEY = "provider_state_checkpoint_version"
     _PROVIDER_STATE_CHECKPOINT_VERSION = "v1"
 
@@ -311,6 +316,8 @@ class AgentLoop:
         local_trigger_store: LocalTriggerStore | None = None,
         idle_compact_check_interval_seconds: int = 0,
         recovery_admission: RecoveryAdmission | None = None,
+        model_escalation_presets: list[str] | None = None,
+        model_escalation_failure_turns: int = 2,
     ):
         from nanobot.config.schema import ToolsConfig
 
@@ -353,6 +360,8 @@ class AgentLoop:
             preset_snapshot_loader=preset_snapshot_loader,
         )
         self.dream_model_preset = dream_model_preset
+        self.model_escalation_presets = list(model_escalation_presets or [])
+        self.model_escalation_failure_turns = model_escalation_failure_turns
         self.max_tool_result_chars = (
             max_tool_result_chars
             if max_tool_result_chars is not None
@@ -515,6 +524,8 @@ class AgentLoop:
             tools_config=config.tools,
             network_config=config.network,
             model_presets=preset_helpers.configured_model_presets(config),
+            model_escalation_presets=defaults.model_escalation_presets,
+            model_escalation_failure_turns=defaults.model_escalation_failure_turns,
             model_preset=defaults.model_preset,
             dream_model_preset=defaults.dream.model_override,
             restart_mode=config.gateway.restart_mode,
@@ -592,6 +603,7 @@ class AgentLoop:
         await self.sessions.state.update_metadata(
             session_key,
             {SESSION_MODEL_PRESET_METADATA_KEY: runtime.model_preset},
+            remove=(self._MODEL_ESCALATION_KEY,),
             create_if_missing=True,
         )
         return runtime
@@ -2287,6 +2299,31 @@ class AgentLoop:
                 provider_state=ctx.provider_state,
                 events=ctx.events,
             )
+        session = ctx.session
+        if (
+            session is not None
+            and ctx.kind is TurnKind.USER
+            and not ctx.ephemeral
+            and not ctx.session_key.startswith("dream:")
+            and self.model_escalation_presets
+        ):
+            base_preset = self.runtime_resolver.model_preset or "default"
+            active_preset = runtime.model_preset or "default"
+            next_preset = update_model_escalation(
+                session.metadata,
+                chain=self.model_escalation_presets,
+                failure_turns=self.model_escalation_failure_turns,
+                base_preset=base_preset,
+                active_preset=active_preset,
+                session_preset=model_preset_from_metadata(session.metadata),
+                tool_events=result.tool_events,
+            )
+            if next_preset is not None:
+                logger.info(
+                    "Session tier policy selected model preset '{}' for session {}",
+                    next_preset,
+                    ctx.session_key,
+                )
         ctx.final_content = result.final_content
         ctx.all_messages = result.messages
         ctx.summary_checkpoint = result.summary_checkpoint

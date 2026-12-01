@@ -168,6 +168,8 @@ class AgentDefaults(Base):
 
     workspace: str = Field(default_factory=get_default_workspace)
     model_preset: str | None = None  # Active preset name — takes precedence over fields below
+    model_escalation_presets: list[str] = Field(default_factory=list)
+    model_escalation_failure_turns: int = Field(default=2, ge=2)
     model: str = "anthropic/claude-opus-4-5"
     provider: str = (
         "auto"  # Provider name (e.g. "anthropic", "openrouter") or "auto" for auto-detection
@@ -553,6 +555,24 @@ class Config(BaseSettings):
         for fallback in self.agents.defaults.fallback_models:
             if isinstance(fallback, str) and fallback not in self.model_presets:
                 raise ValueError(f"fallback_models entry {fallback!r} not found in model_presets")
+        escalation_presets = self.agents.defaults.model_escalation_presets
+        if escalation_presets:
+            if len(escalation_presets) < 2:
+                raise ValueError("model_escalation_presets must contain at least two presets")
+            if len(set(escalation_presets)) != len(escalation_presets):
+                raise ValueError("model_escalation_presets must not contain duplicates")
+            default_preset = name or "default"
+            if escalation_presets[0] != default_preset:
+                raise ValueError(
+                    "model_escalation_presets must start with agents.defaults.model_preset "
+                    "or 'default'"
+                )
+            for preset_name in escalation_presets:
+                if preset_name != "default" and preset_name not in self.model_presets:
+                    raise ValueError(
+                        f"model_escalation_presets entry {preset_name!r} "
+                        "not found in model_presets"
+                    )
         return self
 
     def resolve_default_preset(self) -> ModelPresetConfig:

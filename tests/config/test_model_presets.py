@@ -337,6 +337,46 @@ def test_resolve_preset_can_target_named_preset_without_activating() -> None:
     assert resolved.provider == "anthropic"
 
 
+def test_model_escalation_chain_must_start_with_default_and_reference_known_presets() -> None:
+    config = Config.model_validate({
+        "modelPresets": {
+            "nestor": {"model": "fast-model"},
+            "nestor-expert": {"model": "expert-model"},
+            "nestor-deep": {"model": "deep-model"},
+        },
+        "agents": {
+            "defaults": {
+                "modelPreset": "nestor",
+                "modelEscalationPresets": [
+                    "nestor",
+                    "nestor-expert",
+                    "nestor-deep",
+                ],
+            }
+        },
+    })
+
+    assert config.agents.defaults.model_escalation_presets == [
+        "nestor",
+        "nestor-expert",
+        "nestor-deep",
+    ]
+
+    with pytest.raises(ValueError, match="must start with agents.defaults.model_preset"):
+        Config.model_validate({
+            "modelPresets": {
+                "nestor": {"model": "fast-model"},
+                "nestor-expert": {"model": "expert-model"},
+            },
+            "agents": {
+                "defaults": {
+                    "modelPreset": "nestor",
+                    "modelEscalationPresets": ["nestor-expert", "nestor"],
+                }
+            },
+        })
+
+
 def test_validator_rejects_unknown_preset() -> None:
     import pytest
     with pytest.raises(ValueError, match="model_preset 'unknown' not found in model_presets"):

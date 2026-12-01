@@ -1,7 +1,6 @@
 from nanobot.agent.model_escalation import update_model_escalation
 from nanobot.session.model_selection import SESSION_MODEL_PRESET_METADATA_KEY
 
-
 CHAIN = ["nestor", "nestor-expert", "nestor-deep"]
 FAILED_TOOL = {"name": "mcp_tomtom_routing", "status": "error", "detail": "Invalid parameters"}
 

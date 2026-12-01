@@ -6,7 +6,7 @@ from collections.abc import Mapping, MutableMapping
 from typing import Any, cast
 
 from nanobot.session.goal_state import goal_state_raw, parse_goal_state
-from nanobot.session.model_selection import SESSION_MODEL_PRESET_METADATA_KEY
+from nanobot.session.model_selection import SESSION_MODEL_KEYS, SessionModelPreset
 
 AUTO_MODEL_ESCALATION_METADATA_KEY = "_nanobot_model_escalation"
 _EXTERNAL_FAILURE = re.compile(
@@ -17,6 +17,13 @@ _EXTERNAL_FAILURE = re.compile(
     r"connexion (?:refusée|perdue|expirée)|délai dépassé|service indisponible)\b",
     re.IGNORECASE,
 )
+
+
+def _set_preset(metadata: MutableMapping[str, Any], preset: str | None) -> None:
+    selection = SessionModelPreset.from_metadata(metadata)
+    for key in SESSION_MODEL_KEYS:
+        metadata.pop(key, None)
+    metadata.update(SessionModelPreset(preset, selection.overrides).metadata_update())
 
 
 def failed_tool_signature(
@@ -79,10 +86,7 @@ def update_model_escalation(
         and goal is not None
         and goal.get("status") in {"completed", "cancelled"}
     ):
-        if chain[0] == "default":
-            metadata.pop(SESSION_MODEL_PRESET_METADATA_KEY, None)
-        else:
-            metadata[SESSION_MODEL_PRESET_METADATA_KEY] = chain[0]
+        _set_preset(metadata, None)
         metadata.pop(AUTO_MODEL_ESCALATION_METADATA_KEY, None)
         return chain[0]
 
@@ -124,7 +128,7 @@ def update_model_escalation(
     if failures >= failure_turns and tier < len(chain) - 1:
         next_tier = tier + 1
         next_preset = chain[next_tier]
-        metadata[SESSION_MODEL_PRESET_METADATA_KEY] = next_preset
+        _set_preset(metadata, next_preset)
         metadata[AUTO_MODEL_ESCALATION_METADATA_KEY] = {
             "preset": next_preset,
             "tier": next_tier,

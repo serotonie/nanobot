@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 from contextlib import asynccontextmanager
+from copy import deepcopy
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import unquote
@@ -22,6 +23,7 @@ from nanobot.channels.signal.runtime import (
     SignalDMConfig,
     SignalGroupConfig,
 )
+from nanobot.providers.base import GenerationSettings, LLMResponse
 
 
 class _FakeResponse:
@@ -59,7 +61,7 @@ class _FakeHTTPClient:
 
 
 def _make_channel_with_capture(**overrides) -> tuple[SignalChannel, list[dict]]:
-    """Build a SignalChannel with _handle_message captured into a list and a
+    """Build a SignalChannel with _publish_policy_checked_message captured into a list and a
     no-op _start_typing, used by every receive-flow test class.
     """
     ch = _make_channel(**overrides)
@@ -71,7 +73,7 @@ def _make_channel_with_capture(**overrides) -> tuple[SignalChannel, list[dict]]:
     async def noop_typing(chat_id):
         pass
 
-    ch._handle_message = capture  # type: ignore[method-assign]
+    ch._publish_policy_checked_message = capture  # type: ignore[method-assign]
     ch._start_typing = noop_typing  # type: ignore[method-assign]
     return ch, handled
 
@@ -494,9 +496,9 @@ class TestIsAllowed:
 
 
 class TestEndToEndDMRouting:
-    """End-to-end tests that keep the real _handle_message chain (no mock),
-    verifying that _check_inbound_policy + _handle_message work together
-    correctly for DM routing.  The override of _handle_message publishes
+    """End-to-end tests that keep the real policy-checked publish chain (no mock),
+    verifying that _check_inbound_policy + publish work together
+    correctly for DM routing.  The policy-checked helper publishes
     directly to bus (policy already checked); denied DMs call
     super()._handle_message which issues a pairing code.
     """
@@ -930,7 +932,7 @@ class TestHandleDataMessageDM:
         async def capture(**kwargs):
             handled.append(kwargs)
 
-        ch._handle_message = capture  # type: ignore[method-assign]
+        ch._publish_policy_checked_message = capture  # type: ignore[method-assign]
 
         async def noop_typing(chat_id):
             pass
@@ -943,8 +945,9 @@ class TestHandleDataMessageDM:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("remove", [False, True])
     @pytest.mark.parametrize("author_field", ["targetAuthorNumber", "targetAuthorUuid", "targetAuthor"])
-    async def test_reaction_forwarded(self, remove, author_field):
+    async def test_reaction_forwarded_for_evaluation(self, remove, author_field):
         ch, handled = self._make_dm_channel()
+        ch._start_typing = AsyncMock()
         author = "+10000000000" if author_field != "targetAuthorUuid" else "bot-uuid"
         params = _dm_envelope(
             message="",
@@ -958,11 +961,8 @@ class TestHandleDataMessageDM:
         await ch._handle_receive_notification(params)
         assert len(handled) == 1
         msg = handled[0]
-        action = "removed" if remove else "added"
-        assert msg["content"] == (
-            f"[Signal reaction: {action} 👍 on message 999 by {author}; passive notification, "
-            "do not react back or reply unless the user asks]"
-        )
+        assert "Signal reaction feedback" in msg["content"]
+        assert "finish with empty content" in msg["content"]
         assert msg["chat_id"] == "+19995550001"
         assert msg["metadata"]["reaction"] == {
             "emoji": "👍",
@@ -971,6 +971,7 @@ class TestHandleDataMessageDM:
             "remove": remove,
         }
         assert msg["media"] == []
+        ch._start_typing.assert_not_awaited()
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -978,6 +979,7 @@ class TestHandleDataMessageDM:
         [
             {"dm_enabled": False},
             {"dm_policy": "allowlist", "dm_allow_from": ["+18885550001"]},
+            {"dm_policy": "allowlist"},
         ],
     )
     async def test_reactions_respect_dm_policy(self, overrides):
@@ -994,15 +996,19 @@ class TestHandleDataMessageDM:
             )
         )
         assert handled == []
+        assert ch._http.posts == []
+        assert ch.bus.outbound.empty()
 
     @pytest.mark.asyncio
-    async def test_malformed_reaction_is_logged_without_publishing(self):
+    async def test_malformed_reaction_ignored(self):
         ch, handled = self._make_dm_channel()
+        ch._start_typing = AsyncMock()
         ch.logger = MagicMock()
         await ch._handle_receive_notification(
             _dm_envelope(message="", reaction={"emoji": "👍", "targetSentTimestamp": True})
         )
         assert handled == []
+        ch._start_typing.assert_not_awaited()
         ch.logger.opt.return_value.error.assert_called_once()
 
     @pytest.mark.asyncio
@@ -1075,7 +1081,7 @@ class TestHandleDataMessageDM:
         async def record_stop(chat_id, **kwargs):
             typing_stopped.append(chat_id)
 
-        ch._handle_message = fail_handle  # type: ignore[method-assign]
+        ch._publish_policy_checked_message = fail_handle  # type: ignore[method-assign]
         ch._start_typing = noop_typing  # type: ignore[method-assign]
         ch._stop_typing = record_stop  # type: ignore[method-assign]
 
@@ -1103,7 +1109,7 @@ class TestHandleDataMessageGroup:
     async def test_group_disabled_rejected(self):
         ch = _make_channel(group_enabled=False)
         handled: list[dict] = []
-        ch._handle_message = lambda **kw: handled.append(kw)  # type: ignore[method-assign]
+        ch._publish_policy_checked_message = lambda **kw: handled.append(kw)  # type: ignore[method-assign]
         params = _group_envelope(group_id="grp==", message="hi")
         await ch._handle_receive_notification(params)
         assert handled == []
@@ -1195,7 +1201,7 @@ class TestHandleDataMessageGroup:
     async def test_bot_account_alias_learned_from_incoming(self):
         ch, handled = self._make_group_channel(require_mention=False)
         params = _dm_envelope(source_number="+10000000000", source_uuid="new-bot-uuid")
-        ch._handle_message = lambda **kw: handled.append(kw)  # type: ignore[method-assign]
+        ch._publish_policy_checked_message = lambda **kw: handled.append(kw)  # type: ignore[method-assign]
         ch._start_typing = lambda chat_id: None  # type: ignore[method-assign]
         await ch._handle_receive_notification(params)
         assert ch._id_matches_account("new-bot-uuid")
@@ -1400,24 +1406,12 @@ class TestCommandHandling:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("incoming_reaction", [False, True])
-async def test_signal_receive_to_message_tool_to_rpc(incoming_reaction):
+async def test_signal_receive_to_message_tool_to_rpc():
     ch = _make_channel()
     ch._start_typing = AsyncMock()
     client = _FakeHTTPClient()
     ch._http = client
-    reaction = (
-        {
-            "emoji": "👍",
-            "targetAuthorNumber": "+10000000000",
-            "targetSentTimestamp": 999,
-            "isRemove": False,
-        }
-        if incoming_reaction else None
-    )
-    await ch._handle_receive_notification(
-        _dm_envelope(message="" if incoming_reaction else "hello", reaction=reaction)
-    )
+    await ch._handle_receive_notification(_dm_envelope(message="hello"))
     inbound = ch.bus.inbound.get_nowait()
     tool = MessageTool(send_callback=ch.bus.publish_outbound)
     with request_context(RequestContext(
@@ -1434,8 +1428,8 @@ async def test_signal_receive_to_message_tool_to_rpc(incoming_reaction):
     assert payload["params"] == {
         "recipient": ["+19995550001"],
         "emoji": "❤️",
-        "targetAuthor": "+10000000000" if incoming_reaction else "+19995550001",
-        "targetTimestamp": 999 if incoming_reaction else 1000,
+        "targetAuthor": "+19995550001",
+        "targetTimestamp": 1000,
         "remove": False,
     }
 
@@ -1490,25 +1484,187 @@ async def test_scheduled_signal_reaction_survives_queue_restart(tmp_path):
         ),
     ],
 )
+@pytest.mark.parametrize("remove", [False, True])
 async def test_group_reactions_follow_access_and_addressing_policy(
-    overrides, target_author, delivered,
+    overrides, target_author, delivered, remove,
 ):
     ch, handled = _make_channel_with_capture(
         **{"group_enabled": True, "require_mention": True, **overrides},
     )
+    ch._start_typing = AsyncMock()
     params = _group_envelope(group_id="grp==", message="", use_v2=True)
     params["envelope"]["dataMessage"]["reaction"] = {
         "emoji": "👍",
         "targetAuthorNumber": target_author,
         "targetSentTimestamp": 999,
-        "isRemove": False,
+        "isRemove": remove,
     }
     await ch._handle_receive_notification(params)
     assert bool(handled) is delivered
     if delivered:
         assert handled[0]["chat_id"] == "grp=="
-        assert handled[0]["metadata"]["is_group"] is True
-        assert "[Bob]: [Signal reaction: added 👍" in handled[0]["content"]
+        assert handled[0]["metadata"]["reaction"]["remove"] is remove
+    ch._start_typing.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_group", [False, True])
+@pytest.mark.parametrize("feedback_kind", ["reaction", "reaction_removal", "emoji_message"])
+@pytest.mark.parametrize("active", [False, True])
+@pytest.mark.parametrize(
+    ("emoji", "response", "finish_reason"),
+    [
+        ("👍", "", "stop"),
+        ("❤️", "", "stop"),
+        ("👎", "I will review that answer.", "stop"),
+        ("👍", "Provider unavailable", "error"),
+    ],
+)
+async def test_feedback_evaluated_in_independent_turn(
+    tmp_path, is_group, feedback_kind, active, emoji, response, finish_reason,
+):
+    from nanobot.agent.loop import AgentLoop
+
+    ch = _make_channel(group_enabled=True, require_mention=False)
+    ch._start_typing = AsyncMock()
+    ch._http = _FakeHTTPClient()
+    provider = MagicMock(aclose=AsyncMock())
+    provider.get_default_model.return_value = "test-model"
+    provider.generation = GenerationSettings(max_tokens=100)
+    provider.can_resume_conversation_state.return_value = False
+    provider.estimate_prompt_tokens.return_value = (100, "test")
+    started, release = asyncio.Event(), asyncio.Event()
+    requests = []
+
+    async def chat(**kwargs):
+        requests.append(deepcopy(kwargs["messages"]))
+        started.set()
+        await release.wait()
+        if active and len(requests) == 1:
+            return LLMResponse(content="normal answer")
+        return LLMResponse(content=response, finish_reason=finish_reason)
+
+    provider.chat_stream_with_retry = AsyncMock(side_effect=chat)
+    loop = AgentLoop(bus=ch.bus, provider=provider, workspace=tmp_path, model="test-model")
+    loop.tools.get_definitions = MagicMock(return_value=[])
+    normal = _group_envelope(message="hello") if is_group else _dm_envelope(message="hello")
+    is_reaction = feedback_kind != "emoji_message"
+    text = "" if is_reaction else emoji
+    passive = _group_envelope(message=text) if is_group else _dm_envelope(message=text)
+    if is_reaction:
+        passive["envelope"]["dataMessage"]["reaction"] = {
+            "emoji": emoji,
+            "targetAuthorNumber": "+10000000000",
+            "targetSentTimestamp": 999,
+            "isRemove": feedback_kind == "reaction_removal",
+        }
+    chat_id = "group123==" if is_group else "+19995550001"
+    try:
+        if active:
+            await ch._handle_receive_notification(normal)
+            await loop._enqueue_session_message(ch.bus.inbound.get_nowait())
+            await asyncio.wait_for(started.wait(), timeout=5)
+        ch._start_typing.reset_mock()
+
+        await ch._handle_receive_notification(passive)
+        inbound = ch.bus.inbound.get_nowait()
+        assert inbound.response_optional is True
+        await loop._enqueue_session_message(inbound)
+
+        ch._start_typing.assert_not_awaited()
+        assert ch.bus.inbound.empty()
+        assert ch.bus.outbound.empty()
+        assert ch._http.posts == []
+        if active:
+            provider.chat_stream_with_retry.assert_awaited_once()
+            assert loop._pending_queues[f"signal:{chat_id}"].qsize() == 1
+        else:
+            await asyncio.wait_for(started.wait(), timeout=5)
+
+        release.set()
+        await asyncio.wait_for(
+            asyncio.gather(*loop._active_tasks[f"signal:{chat_id}"]), timeout=5,
+        )
+        assert provider.chat_stream_with_retry.await_count == 1 + int(active)
+        feedback_input = requests[-1][-1]["content"]
+        assert emoji in feedback_input
+        assert "finish with empty content" in feedback_input
+        if is_reaction:
+            assert "Signal reaction feedback" in feedback_input
+            assert f'"remove": {str(feedback_kind == "reaction_removal").lower()}' in feedback_input
+        if active:
+            assert "finish with empty content" not in str(requests[0])
+            assert any(row.get("content") == "normal answer" for row in requests[-1])
+        replies = []
+        while not ch.bus.outbound.empty():
+            outbound = ch.bus.outbound.get_nowait()
+            if outbound.event is None:
+                replies.append(outbound)
+                await ch.send(outbound)
+        expected = (["normal answer"] if active else []) + ([response] if response else [])
+        assert [reply.content for reply in replies] == expected
+        assert [post["json"]["method"] for post in ch._http.posts] == ["send"] * len(expected)
+        saved = await loop.sessions.state.read(f"signal:{chat_id}")
+        assert len([message for message in saved.messages if message["role"] == "user"]) == 1 + int(active)
+        assert any(emoji in str(message["content"]) for message in saved.messages)
+    finally:
+        release.set()
+        await loop.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("text", "extra", "optional"),
+    [
+        ("👍", {}, True),
+        (" 👍🏽 ❤️\n👨‍👩‍👧‍👦 ", {}, True),
+        ("🇫🇷", {}, True),
+        ("1️⃣", {}, True),
+        ("🏴\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f", {}, True),
+        ("👍 oui", {}, False),
+        ("123", {}, False),
+        ("?!", {}, False),
+        ("/stop 👍", {}, False),
+        ("👍", {"quote": {"text": "Please confirm", "author": "+10000000000", "id": 999}}, False),
+        ("👍", {"mentions": [{"start": 0, "length": 2, "uuid": "bot-id"}]}, False),
+        ("👍", {"attachments": [{"id": "photo", "contentType": "image/png"}]}, False),
+    ],
+)
+async def test_emoji_only_message_classification(text, extra, optional):
+    ch = _make_channel()
+    ch._start_typing = AsyncMock()
+    ch._assemble_inbound_content = AsyncMock(return_value=(text, []))
+    params = _dm_envelope(message=text)
+    params["envelope"]["dataMessage"].update(extra)
+
+    await ch._handle_receive_notification(params)
+
+    inbound = ch.bus.inbound.get_nowait()
+    assert inbound.response_optional is optional
+    assert inbound.metadata["message_text"] == text
+    assert ch._start_typing.await_count == int(not optional)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("is_group", "overrides"),
+    [
+        (False, {"dm_enabled": False}),
+        (False, {"dm_policy": "allowlist", "dm_allow_from": ["+18885550000"]}),
+        (True, {"group_enabled": False}),
+        (True, {"group_enabled": True, "require_mention": True}),
+        (True, {"group_enabled": True, "group_policy": "allowlist", "group_allow_from": ["+18885550000"]}),
+    ],
+)
+async def test_emoji_only_message_respects_access_and_addressing(is_group, overrides):
+    ch = _make_channel(**overrides)
+    ch._start_typing = AsyncMock()
+    params = _group_envelope(message="👍") if is_group else _dm_envelope(message="👍")
+
+    await ch._handle_receive_notification(params)
+
+    assert ch.bus.inbound.empty()
+    ch._start_typing.assert_not_awaited()
 
 
 class TestSend:
@@ -1891,7 +2047,7 @@ async def test_send_request_raises_when_not_connected() -> None:
 async def test_handle_notification_sync_message_does_not_forward() -> None:
     ch = _make_channel(dm_enabled=True, dm_policy="open")
     handled: list[dict] = []
-    ch._handle_message = lambda **kw: handled.append(kw)  # type: ignore[method-assign]
+    ch._publish_policy_checked_message = lambda **kw: handled.append(kw)  # type: ignore[method-assign]
 
     notification = {
         "envelope": {
@@ -1912,7 +2068,7 @@ async def test_handle_notification_sync_message_does_not_forward() -> None:
 async def test_handle_notification_no_source_skipped() -> None:
     ch = _make_channel(dm_enabled=True, dm_policy="open")
     handled: list[dict] = []
-    ch._handle_message = lambda **kw: handled.append(kw)  # type: ignore[method-assign]
+    ch._publish_policy_checked_message = lambda **kw: handled.append(kw)  # type: ignore[method-assign]
 
     notification = {"envelope": {"dataMessage": {"message": "ghost"}}}
     await ch._handle_receive_notification(notification)

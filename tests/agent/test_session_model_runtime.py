@@ -12,7 +12,7 @@ from nanobot.providers.factory import ProviderSnapshot
 from nanobot.sdk.types import SessionSnapshot
 from nanobot.session.model_selection import (
     SESSION_MODEL_PRESET_METADATA_KEY,
-    model_preset_from_metadata,
+    SessionModelPreset,
 )
 from nanobot.utils.llm_runtime import LLMRuntime
 
@@ -34,6 +34,49 @@ class RecordingProvider(LLMProvider):
 
     def estimate_prompt_tokens(self, messages, tools=None, model=None) -> tuple[int, str]:
         return 100, "test"
+
+
+@pytest.mark.asyncio
+async def test_escalation_persists_and_respects_mid_turn_manual_selection(tmp_path, monkeypatch) -> None:
+    provider = RecordingProvider("base-model")
+    presets = {
+        name: ModelPresetConfig(model=name, context_window_tokens=16_000)
+        for name in ("nestor", "nestor-expert", "nestor-deep")
+    }
+
+    def load_preset(name: str) -> ProviderSnapshot:
+        return ProviderSnapshot(
+            provider=provider, model=name, context_window_tokens=16_000, signature=(name,),
+        )
+
+    loop = AgentLoop(
+        bus=MessageBus(), provider=provider, workspace=tmp_path, model="base-model",
+        model_presets=presets, model_preset="nestor", preset_snapshot_loader=load_preset,
+        model_escalation_presets=list(presets),
+    )
+    loop.schedule_background = lambda coro: coro.close()  # type: ignore[method-assign]
+    original_run = loop._run_agent_loop
+    manual = False
+
+    async def failing_run(*args, **kwargs):
+        result = await original_run(*args, **kwargs)
+        result.tool_events = [{"name": "lookup", "status": "error", "detail": "Invalid parameters"}]
+        if manual:
+            await loop.set_session_model_preset("sdk:escalation", "nestor-deep")
+        return result
+
+    monkeypatch.setattr(loop, "_run_agent_loop", failing_run)
+    for _ in range(2):
+        assert await loop.process_direct("retry", session_key="sdk:escalation") is not None
+    session = await loop.sessions.state.get("sdk:escalation")
+    assert SessionModelPreset.from_metadata(session.metadata).base_preset == "nestor-expert"
+
+    assert await loop.process_direct("retry", session_key="sdk:escalation") is not None
+    manual = True
+    assert await loop.process_direct("retry", session_key="sdk:escalation") is not None
+    session = await loop.sessions.state.get("sdk:escalation")
+    assert SessionModelPreset.from_metadata(session.metadata).base_preset == "nestor-deep"
+    assert "_nanobot_model_escalation" not in session.metadata
 
 
 @pytest.mark.asyncio
@@ -89,7 +132,7 @@ async def test_sessions_run_concurrently_with_isolated_model_presets(tmp_path) -
 
     loop.sessions.invalidate("sdk:fast")
     restored = loop.sessions.get_or_create("sdk:fast")
-    assert model_preset_from_metadata(restored.metadata) == "fast"
+    assert SessionModelPreset.from_metadata(restored.metadata).base_preset == "fast"
 
     override = RecordingProvider("override-model")
     override_runtime = LLMRuntime.capture(
@@ -133,7 +176,7 @@ async def test_removed_session_model_preset_falls_back_and_clears_metadata(tmp_p
     assert base.calls == ["base-model"]
     loop.sessions.invalidate(session_key)
     restored = loop.sessions.get_or_create(session_key)
-    assert model_preset_from_metadata(restored.metadata) is None
+    assert SessionModelPreset.from_metadata(restored.metadata).base_preset is None
 
 
 async def test_async_runtime_resolution_publishes_model_refresh_on_event_loop(

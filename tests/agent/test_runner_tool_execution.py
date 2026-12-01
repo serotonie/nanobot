@@ -23,6 +23,41 @@ from nanobot.providers.openai_responses.parsing import parse_response_output
 _MAX_TOOL_RESULT_CHARS = AgentDefaults().max_tool_result_chars
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("max_iterations", [1, 3])
+async def test_optional_response_can_act_then_finish_silently(max_iterations):
+    provider = MagicMock()
+    provider.chat_stream_with_retry = AsyncMock(side_effect=[
+        LLMResponse(content=None, tool_calls=[
+            ToolCallRequest(
+                id="feedback", name="write_file",
+                arguments={"path": "feedback.txt", "content": "Recheck the previous answer."},
+            ),
+        ]),
+        LLMResponse(content=""),
+    ])
+    tools = MagicMock()
+    tools.get_definitions.return_value = []
+    tools.execute = AsyncMock(return_value="Feedback saved")
+
+    result = await AgentRunner().run(make_run_spec(
+        provider, tools=tools, model="test-model", max_iterations=max_iterations,
+        initial_messages=[{"role": "user", "content": "Reaction feedback: 👎"}],
+        max_tool_result_chars=_MAX_TOOL_RESULT_CHARS,
+        response_optional=True,
+    ))
+
+    tools.execute.assert_awaited_once_with(
+        "write_file", {"path": "feedback.txt", "content": "Recheck the previous answer."},
+    )
+    assert provider.chat_stream_with_retry.await_count == 2
+    assert result.tools_used == ["write_file"]
+    assert result.stop_reason == "no_response"
+    assert result.final_content is None
+    assert result.error is None
+    assert result.messages[-1]["role"] == "tool"
+
+
 @pytest.mark.parametrize("schema, emitted, expected", [
     ({"oneOf": [
         {"type": "object", "properties": {"count": {"type": "string"}}, "required": ["count"]},
@@ -31,7 +66,7 @@ _MAX_TOOL_RESULT_CHARS = AgentDefaults().max_tool_result_chars
     ({"anyOf": [{"type": "object"}, {"type": "string"}]}, '{"count":12}', '{"count":12}'),
     ({"type": "array", "items": {"type": "integer"}}, '["1","2"]', [1, 2]),
 ])
-async def test_nested_arguments_reach_mcp_without_rewriting_model_history(schema, emitted, expected):
+async def test_mcp_arguments_can_be_corrected_without_rewriting_model_history(schema, emitted, expected):
     from mcp.server.lowlevel import Server
     from mcp.shared.memory import create_connected_server_and_client_session
     from mcp.types import TextContent
@@ -63,18 +98,27 @@ async def test_nested_arguments_reach_mcp_without_rewriting_model_history(schema
         schemas_before = json.dumps(registry.get_definitions())
         call = ToolCallRequest(id="nested", name=tool.name, arguments={"value": emitted})
         original_call = call.to_openai_tool_call()
+        responses = [LLMResponse(content=None, tool_calls=[call])]
+        needs_correction = emitted != expected
+        if needs_correction:
+            corrected = ToolCallRequest(id="corrected", name=tool.name, arguments={"value": expected})
+            responses.append(LLMResponse(content=None, tool_calls=[corrected]))
+        responses.append(LLMResponse(content="done"))
         provider = MagicMock()
-        provider.chat_stream_with_retry = AsyncMock(side_effect=[
-            LLMResponse(content=None, tool_calls=[call]), LLMResponse(content="done"),
-        ])
+        provider.chat_stream_with_retry = AsyncMock(side_effect=responses)
         result = await AgentRunner().run(make_run_spec(
-            provider, tools=registry, model="test-model", max_iterations=2,
+            provider, tools=registry, model="test-model", max_iterations=len(responses),
             initial_messages=[{"role": "user", "content": "echo the value"}],
             max_tool_result_chars=_MAX_TOOL_RESULT_CHARS,
         ))
         assert result.final_content == "done"
         assert received == [("echo", {"value": expected})]
         requests = provider.chat_stream_with_retry.await_args_list
+        if needs_correction:
+            error = next(m for m in requests[1].kwargs["messages"] if m.get("role") == "tool")
+            assert "Invalid parameters" in error["content"]
+            assert "value:" in error["content"]
+            assert "is not of type" in error["content"]
         model_call = next(m for m in requests[1].kwargs["messages"] if m.get("tool_calls"))
         assert model_call["tool_calls"] == [original_call]
         assert call.to_openai_tool_call() == original_call

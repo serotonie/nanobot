@@ -25,6 +25,10 @@ from nanobot.agent.cron_turns import CronTurnCoordinator
 from nanobot.agent.execution_policy import ExecutionControlError, ExecutionPolicy, ExecutionScope
 from nanobot.agent.hook import AgentHook, AgentTurnHookFactory
 from nanobot.agent.memory import Consolidator
+from nanobot.agent.model_escalation import (
+    AUTO_MODEL_ESCALATION_METADATA_KEY,
+    update_model_escalation,
+)
 from nanobot.agent.model_runtime import ModelRuntimeResolver
 from nanobot.agent.pending_inputs import PendingInputs
 from nanobot.agent.runner import AgentCheckpoint, AgentRunner, AgentRunResult, AgentRunSpec
@@ -273,6 +277,7 @@ class AgentLoop:
 
     _RUNTIME_CHECKPOINT_KEY = "runtime_checkpoint"
     _PENDING_USER_TURN_KEY = "pending_user_turn"
+    _MODEL_ESCALATION_KEY = AUTO_MODEL_ESCALATION_METADATA_KEY
     _PROVIDER_STATE_CHECKPOINT_VERSION_KEY = "provider_state_checkpoint_version"
     _PROVIDER_STATE_CHECKPOINT_VERSION = "v1"
 
@@ -312,6 +317,8 @@ class AgentLoop:
         local_trigger_store: LocalTriggerStore | None = None,
         idle_compact_check_interval_seconds: int = 0,
         recovery_admission: RecoveryAdmission | None = None,
+        model_escalation_presets: list[str] | None = None,
+        model_escalation_failure_turns: int = 2,
         builtin_assembly: Callable[[SessionManager, MessageBus, ToolRegistry, CommandRouter], ExecutionPolicy] | None = None,
     ):
         from nanobot.config.schema import ToolsConfig
@@ -356,6 +363,8 @@ class AgentLoop:
             preset_snapshot_loader=preset_snapshot_loader,
         )
         self.dream_model_preset = dream_model_preset
+        self.model_escalation_presets = list(model_escalation_presets or [])
+        self.model_escalation_failure_turns = model_escalation_failure_turns
         self.max_tool_result_chars = (
             max_tool_result_chars
             if max_tool_result_chars is not None
@@ -510,6 +519,8 @@ class AgentLoop:
             tools_config=config.tools,
             network_config=config.network,
             model_presets=preset_helpers.configured_model_presets(config),
+            model_escalation_presets=defaults.model_escalation_presets,
+            model_escalation_failure_turns=defaults.model_escalation_failure_turns,
             model_preset=defaults.model_preset,
             dream_model_preset=defaults.dream.model_override,
             restart_mode=config.gateway.restart_mode,
@@ -595,7 +606,7 @@ class AgentLoop:
         await self.sessions.state.update_metadata(
             session_key,
             SessionModelPreset(runtime.model_preset).metadata_update(),
-            remove=SESSION_MODEL_KEYS,
+            remove=(*SESSION_MODEL_KEYS, self._MODEL_ESCALATION_KEY),
             create_if_missing=True,
         )
         return runtime
@@ -2285,6 +2296,46 @@ class AgentLoop:
                 events=ctx.events,
                 commit_session=ctx.commit_session,
             )
+        session = ctx.session
+        if (
+            session is not None
+            and ctx.kind is TurnKind.USER
+            and not ctx.ephemeral
+            and ctx.commit_session
+            and not ctx.session_key.startswith("dream:")
+            and self.model_escalation_presets
+        ):
+            base_preset = self.runtime_resolver.model_preset or "default"
+            active_preset = runtime.model_preset or "default"
+            admitted_selection = SessionModelPreset.from_metadata(session.metadata)
+            admitted_state = session.metadata.get(self._MODEL_ESCALATION_KEY)
+
+            def escalate(metadata: dict[str, Any]) -> str | None:
+                selection = SessionModelPreset.from_metadata(metadata)
+                if (
+                    selection != admitted_selection
+                    or metadata.get(self._MODEL_ESCALATION_KEY) != admitted_state
+                ):
+                    return None
+                return update_model_escalation(
+                    metadata,
+                    chain=self.model_escalation_presets,
+                    failure_turns=self.model_escalation_failure_turns,
+                    base_preset=base_preset,
+                    active_preset=active_preset,
+                    session_preset=selection.base_preset,
+                    tool_events=result.tool_events,
+                )
+
+            next_preset, _ = await self.sessions.state.mutate_metadata(
+                session.key, escalate, expected_generation=session.generation,
+            )
+            if next_preset is not None:
+                logger.info(
+                    "Session tier policy selected model preset '{}' for session {}",
+                    next_preset,
+                    ctx.session_key,
+                )
         ctx.final_content = result.final_content
         ctx.all_messages = result.messages
         ctx.summary_checkpoint = result.summary_checkpoint

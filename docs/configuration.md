@@ -1439,6 +1439,20 @@ Older configs may still contain a `label` inside a preset. It is accepted when l
 
 Set `agents.defaults.modelPreset` to choose the preset followed by sessions that have no saved model selection. When `modelPreset` is `null` or omitted, such sessions follow the implicit `default` preset from direct `agents.defaults.*` fields. `/model <preset>` saves an override in the current session, so its future turns keep that preset across process restarts while other sessions remain unchanged. The command does not write the selection back to `config.json`.
 
+For optional automatic escalation after repeated tool failures, set `agents.defaults.modelEscalationPresets` to an ordered list beginning with the configured default preset. After two consecutive user turns with non-transient tool errors for the same active goal (or the same failing tool when no goal is active), Nanobot selects the next preset for that session before its next response. The default threshold can be raised with `modelEscalationFailureTurns`. Authentication, permission, quota, network, and timeout errors do not count. A manually selected session preset disables automatic changes for that session; completing or cancelling an active goal restores the first preset.
+
+```json
+{
+  "agents": {
+    "defaults": {
+      "modelPreset": "nestor",
+      "modelEscalationPresets": ["nestor", "nestor-expert", "nestor-deep"],
+      "modelEscalationFailureTurns": 2
+    }
+  }
+}
+```
+
 ### Custom connection APIs
 
 Custom providers use Chat Completions by default. If your service requires another protocol, open its WebUI connection editor and expand **Advanced options**. Use **Supported APIs** to select the protocols the service accepts and **Default API** to choose the default for Auto presets. Hover, focus, or tap a setting label for help. Existing connections without a declaration retain their previous behavior until you change these controls.

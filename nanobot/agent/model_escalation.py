@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Mapping, MutableMapping
-from typing import Any
+from typing import Any, cast
 
 from nanobot.session.goal_state import goal_state_raw, parse_goal_state
 from nanobot.session.model_selection import SESSION_MODEL_PRESET_METADATA_KEY
@@ -53,9 +53,8 @@ def update_model_escalation(
     tool_events: list[dict[str, str]],
 ) -> str | None:
     """Persist a session-local tier change after repeated same-goal tool failures."""
-    state = metadata.get(AUTO_MODEL_ESCALATION_METADATA_KEY)
-    if not isinstance(state, dict):
-        state = None
+    raw_state = metadata.get(AUTO_MODEL_ESCALATION_METADATA_KEY)
+    state = cast(dict[str, Any], raw_state) if isinstance(raw_state, dict) else None
 
     managed_preset = state.get("preset") if state is not None else None
     managed = (

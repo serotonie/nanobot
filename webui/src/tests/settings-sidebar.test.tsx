@@ -110,9 +110,11 @@ describe("Settings navigation on mobile", () => {
     screen.getByRole("button", { name: "Settings: Models" }).focus();
     await user.keyboard("{ArrowDown}");
     expect(screen.getByRole("menuitem", { name: "Overview" })).toHaveFocus();
-    await user.keyboard("{ArrowDown}{Enter}");
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("menuitem", { name: "Activity" })).toHaveFocus();
+    await user.keyboard("{Enter}");
     await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
-    expect(screen.getByRole("button", { name: "Settings: Appearance" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Settings: Activity" })).toHaveFocus();
   });
 
   it("opens and selects sections with touch taps", async () => {

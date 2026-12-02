@@ -1328,6 +1328,26 @@
       "voiceInput": "语音转写",
       "workspace": "工作目录"
     },
+    "quotas": {
+      "title": "提供商配额",
+      "refresh": "刷新",
+      "accountWide": "账户配额与其他应用共享。",
+      "loading": "正在加载配额…",
+      "error": "无法加载配额。",
+      "provider": "提供商",
+      "quota": "配额",
+      "not_connected": "未连接",
+      "unavailable": "配额不可用",
+      "monthly": "每月",
+      "days_one": "{{count}} 天",
+      "days_other": "{{count}} 天",
+      "hours_one": "{{count}} 小时",
+      "hours_other": "{{count}} 小时",
+      "unlimited": "无限制",
+      "percentRemaining": "剩余 {{value}}%",
+      "remaining": "剩余 {{remaining}} / {{total}}",
+      "reset": "重置时间：{{date}}"
+    },
     "usage": {
       "shortTitle": "Token 用量",
       "viewDetails": "查看详情",

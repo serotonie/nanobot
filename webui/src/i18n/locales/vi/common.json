@@ -937,6 +937,26 @@
       "voiceInput": "Chép lời",
       "workspace": "Thư mục làm việc"
     },
+    "quotas": {
+      "title": "Hạn mức nhà cung cấp",
+      "refresh": "Làm mới",
+      "accountWide": "Hạn mức tài khoản được chia sẻ với các ứng dụng khác.",
+      "loading": "Đang tải hạn mức…",
+      "error": "Không thể tải hạn mức.",
+      "provider": "Nhà cung cấp",
+      "quota": "Hạn mức",
+      "not_connected": "Chưa kết nối",
+      "unavailable": "Không có thông tin hạn mức",
+      "monthly": "Hàng tháng",
+      "days_one": "{{count}} ngày",
+      "days_other": "{{count}} ngày",
+      "hours_one": "{{count}} giờ",
+      "hours_other": "{{count}} giờ",
+      "unlimited": "Không giới hạn",
+      "percentRemaining": "Còn {{value}}%",
+      "remaining": "Còn {{remaining}} / {{total}}",
+      "reset": "Đặt lại: {{date}}"
+    },
     "usage": {
       "shortTitle": "Mức dùng token",
       "viewDetails": "Xem chi tiết",

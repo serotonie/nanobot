@@ -82,8 +82,6 @@ export function OverviewSettings({
       <section className="rounded-panel bg-settings-surface p-6">
         {usageCard ?? <TokenUsageCard usage={settings.usage} timeZone={settings.agent.timezone} />}
       </section>
-      {quotaCard}
-
       <section>
         <SettingsSectionTitle>{tx("settings.sections.ai", "AI")}</SettingsSectionTitle>
         <SettingsGroup>
@@ -129,6 +127,7 @@ export function OverviewSettings({
         </SettingsGroup>
       </section>
 
+      {quotaCard}
     </div>
   );
 }

@@ -937,6 +937,26 @@
       "voiceInput": "音声の文字起こし",
       "workspace": "作業ディレクトリ"
     },
+    "quotas": {
+      "title": "プロバイダーのクォータ",
+      "refresh": "更新",
+      "accountWide": "アカウントのクォータは他のアプリと共有されます。",
+      "loading": "クォータを読み込み中…",
+      "error": "クォータを読み込めません。",
+      "provider": "プロバイダー",
+      "quota": "クォータ",
+      "not_connected": "未接続",
+      "unavailable": "クォータを取得できません",
+      "monthly": "月間",
+      "days_one": "{{count}} 日",
+      "days_other": "{{count}} 日",
+      "hours_one": "{{count}} 時間",
+      "hours_other": "{{count}} 時間",
+      "unlimited": "無制限",
+      "percentRemaining": "残り {{value}}%",
+      "remaining": "残り {{remaining}} / {{total}}",
+      "reset": "リセット：{{date}}"
+    },
     "usage": {
       "shortTitle": "トークン使用量",
       "viewDetails": "詳細を見る",

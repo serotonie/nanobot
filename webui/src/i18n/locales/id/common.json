@@ -937,6 +937,26 @@
       "voiceInput": "Transkripsi",
       "workspace": "Direktori kerja"
     },
+    "quotas": {
+      "title": "Kuota penyedia",
+      "refresh": "Muat ulang",
+      "accountWide": "Kuota akun digunakan bersama dengan aplikasi lain.",
+      "loading": "Memuat kuota…",
+      "error": "Tidak dapat memuat kuota.",
+      "provider": "Penyedia",
+      "quota": "Kuota",
+      "not_connected": "Tidak terhubung",
+      "unavailable": "Kuota tidak tersedia",
+      "monthly": "Bulanan",
+      "days_one": "{{count}} hari",
+      "days_other": "{{count}} hari",
+      "hours_one": "{{count}} jam",
+      "hours_other": "{{count}} jam",
+      "unlimited": "Tidak terbatas",
+      "percentRemaining": "Tersisa {{value}}%",
+      "remaining": "Tersisa {{remaining}} / {{total}}",
+      "reset": "Direset pada {{date}}"
+    },
     "usage": {
       "shortTitle": "Penggunaan token",
       "viewDetails": "Lihat detail",

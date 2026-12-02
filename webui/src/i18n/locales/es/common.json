@@ -937,6 +937,26 @@
       "voiceInput": "Transcripción",
       "workspace": "Directorio de trabajo"
     },
+    "quotas": {
+      "title": "Cuotas de proveedores",
+      "refresh": "Actualizar",
+      "accountWide": "Cuotas de la cuenta, compartidas con otras aplicaciones.",
+      "loading": "Cargando cuotas…",
+      "error": "No se pueden cargar las cuotas.",
+      "provider": "Proveedor",
+      "quota": "Cuota",
+      "not_connected": "No conectado",
+      "unavailable": "Cuota no disponible",
+      "monthly": "Mensual",
+      "days_one": "{{count}} día",
+      "days_other": "{{count}} días",
+      "hours_one": "{{count}} hora",
+      "hours_other": "{{count}} horas",
+      "unlimited": "Ilimitado",
+      "percentRemaining": "{{value}} % restante",
+      "remaining": "{{remaining}} / {{total}} restantes",
+      "reset": "Se restablece: {{date}}"
+    },
     "usage": {
       "shortTitle": "Uso de tokens",
       "viewDetails": "Ver detalles",

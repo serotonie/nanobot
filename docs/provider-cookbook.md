@@ -602,7 +602,9 @@ This recipe applies when one provider sometimes rate-limits, one model is expens
 
 </details>
 
-`fallbackModels` belongs under `agents.defaults`. String entries are preset names, not raw model names. nanobot tries the active preset first, then the fallback presets in order.
+`agents.defaults.fallbackModels` is inherited by presets unless they specify their own
+`fallbackModels` list. String entries are preset names, not raw model names.
+nanobot tries the active preset first, then the fallback presets in order.
 
 Keep fallback candidates realistic. If the local fallback has a smaller context window, nanobot must build context that fits the smallest window in the active chain.
 

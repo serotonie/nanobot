@@ -40,11 +40,13 @@ export function OverviewSettings({
   onSelectSection,
   showBrandLogos,
   usageCard,
+  quotaCard,
 }: {
   settings: SettingsPayload;
   onSelectSection: (section: SettingsSectionKey) => void;
   showBrandLogos: boolean;
   usageCard?: ReactNode;
+  quotaCard?: ReactNode;
 }) {
   const { t } = useTranslation();
   const tx = (key: string, fallback: string) => t(key, { defaultValue: fallback });
@@ -80,6 +82,7 @@ export function OverviewSettings({
       <section className="rounded-panel bg-settings-surface p-6">
         {usageCard ?? <TokenUsageCard usage={settings.usage} timeZone={settings.agent.timezone} />}
       </section>
+      {quotaCard}
 
       <section>
         <SettingsSectionTitle>{tx("settings.sections.ai", "AI")}</SettingsSectionTitle>

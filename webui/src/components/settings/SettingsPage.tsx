@@ -28,6 +28,7 @@ import {
 import { providerFormFromRow } from "@/components/settings/models/providerForm";
 import { AboutSettings, AppearanceSettings, OverviewSettings } from "@/components/settings/overview/OverviewSettings";
 import { TokenUsageOverview } from "@/components/settings/TokenUsageOverview";
+import { ProviderQuotaOverview } from "@/components/settings/ProviderQuotaOverview";
 import { NotificationSettings } from "@/components/settings/notifications/NotificationSettings";
 import { SettingsSidebar, standaloneSectionTitle } from "@/components/settings/SettingsSidebar";
 import {
@@ -276,6 +277,7 @@ export function SettingsPage({
             showBrandLogos={localPrefs.brandLogos}
             onSelectSection={selectSection}
             usageCard={<TokenUsageOverview initialUsage={settings.usage} timeZone={settings.agent.timezone} />}
+            quotaCard={<ProviderQuotaOverview timeZone={settings.agent.timezone} />}
           />
         );
       case "about":

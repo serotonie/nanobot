@@ -6,6 +6,7 @@ from pathlib import Path
 
 from nanobot.config.schema import (
     Config,
+    FallbackCandidate,
     InlineFallbackConfig,
     ModelPresetConfig,
     ProviderConfig,
@@ -183,9 +184,15 @@ def _inline_fallback_preset(
     )
 
 
+def _fallback_candidates(config: Config, primary: ModelPresetConfig) -> list[FallbackCandidate]:
+    if primary.fallback_models is not None:
+        return primary.fallback_models
+    return config.agents.defaults.fallback_models
+
+
 def _resolve_fallback_presets(config: Config, primary: ModelPresetConfig) -> list[ModelPresetConfig]:
     presets: list[ModelPresetConfig] = []
-    for fallback in config.agents.defaults.fallback_models:
+    for fallback in _fallback_candidates(config, primary):
         if isinstance(fallback, str):
             presets.append(config.model_presets[fallback])
         else:
@@ -217,7 +224,7 @@ def make_provider(
             primary_context_window_tokens=resolved.context_window_tokens,
             fallback_preset_names=[
                 fallback if isinstance(fallback, str) else None
-                for fallback in config.agents.defaults.fallback_models
+                for fallback in _fallback_candidates(config, resolved)
             ],
         )
 
@@ -284,7 +291,7 @@ def provider_signature(
         *_preset_provider_signature(config, resolved),
         tuple(
             fallback if isinstance(fallback, str) else None
-            for fallback in config.agents.defaults.fallback_models
+            for fallback in _fallback_candidates(config, resolved)
         ),
         tuple(_preset_provider_signature(config, fallback) for fallback in fallback_presets),
     )

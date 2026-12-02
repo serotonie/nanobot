@@ -1328,6 +1328,26 @@
       "voiceInput": "Transcription",
       "workspace": "Working directory"
     },
+    "quotas": {
+      "title": "Provider quotas",
+      "refresh": "Refresh",
+      "accountWide": "Account-wide quotas, shared with other apps.",
+      "loading": "Loading quotas…",
+      "error": "Unable to load quotas.",
+      "provider": "Provider",
+      "quota": "Quota",
+      "not_connected": "Not connected",
+      "unavailable": "Quota unavailable",
+      "monthly": "Monthly",
+      "days_one": "{{count}} day",
+      "days_other": "{{count}} days",
+      "hours_one": "{{count}} hour",
+      "hours_other": "{{count}} hours",
+      "unlimited": "Unlimited",
+      "percentRemaining": "{{value}}% remaining",
+      "remaining": "{{remaining}} / {{total}} remaining",
+      "reset": "Resets {{date}}"
+    },
     "usage": {
       "shortTitle": "Token usage",
       "viewDetails": "View details",

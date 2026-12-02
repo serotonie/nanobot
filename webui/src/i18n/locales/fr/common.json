@@ -937,6 +937,26 @@
       "voiceInput": "Transcription",
       "workspace": "Dossier de travail"
     },
+    "quotas": {
+      "title": "Quotas des fournisseurs",
+      "refresh": "Actualiser",
+      "accountWide": "Quotas du compte, partagés avec les autres applications.",
+      "loading": "Chargement des quotas…",
+      "error": "Impossible de charger les quotas.",
+      "provider": "Fournisseur",
+      "quota": "Quota",
+      "not_connected": "Non connecté",
+      "unavailable": "Quota indisponible",
+      "monthly": "Mensuel",
+      "days_one": "{{count}} jour",
+      "days_other": "{{count}} jours",
+      "hours_one": "{{count}} heure",
+      "hours_other": "{{count}} heures",
+      "unlimited": "Illimité",
+      "percentRemaining": "{{value}} % restant",
+      "remaining": "{{remaining}} / {{total}} restants",
+      "reset": "Réinitialisation : {{date}}"
+    },
     "usage": {
       "shortTitle": "Utilisation des tokens",
       "viewDetails": "Voir les détails",

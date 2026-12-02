@@ -65,6 +65,11 @@ Keep unrelated local changes out of the topic branch. If your checkout already h
 
 For React/TypeScript work, follow the [WebUI development guide](webui/README.md) for HMR, source layout, and frontend checks. Channel-owned frontend code lives beside its channel; the guide covers those tests too.
 
+The included devcontainer provides Python, Node.js and the Bun version used in CI. On creation it installs
+the Python dev dependencies into `.venv` and the locked WebUI dependencies with
+`npm ci`. Run `.venv/bin/python -m pytest` and `npm --prefix webui run build`
+inside the container; no host packages are required.
+
 Keep setup boring and reliable. The goal is to get you into the code quickly:
 
 ```bash

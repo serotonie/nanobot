@@ -353,6 +353,26 @@ async def test_usage_query_runs_off_the_event_loop(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
+async def test_quota_query_requires_auth_and_disables_cache(monkeypatch) -> None:
+    path = "/api/settings/quotas"
+    request = SimpleNamespace(path=path, headers=Headers())
+    calls = []
+
+    def quotas(_config):
+        calls.append(True)
+        return {"providers": []}
+
+    monkeypatch.setattr("nanobot.webui.settings_routes.provider_quotas", quotas)
+    assert (await _router(authorized=False).dispatch(None, request, path)).status_code == 401
+    assert not calls
+    response = await _router().dispatch(None, request, path)
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert json.loads(response.body) == {"providers": []}
+    assert calls == [True]
+
+
+@pytest.mark.asyncio
 async def test_full_settings_query_runs_off_the_event_loop(monkeypatch) -> None:
     calling_thread = threading.get_ident()
     worker_threads: list[int] = []

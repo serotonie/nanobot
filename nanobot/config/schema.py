@@ -399,6 +399,22 @@ class HeartbeatConfig(Base):
     interval_s: int = 30 * 60
 
 
+class QuotaAlertsConfig(Base):
+    """Continuous provider quota alerts delivered through Signal."""
+
+    enabled: bool = False
+    signal_recipient: str = Field(default="", max_length=256)
+    threshold_percent: int = Field(default=20, ge=1, le=100)
+    interval_s: int = Field(default=300, ge=60, le=86400)
+
+    @model_validator(mode="after")
+    def _validate_recipient(self) -> "QuotaAlertsConfig":
+        self.signal_recipient = self.signal_recipient.strip()
+        if self.enabled and not self.signal_recipient:
+            raise ValueError("quota alerts require a Signal recipient")
+        return self
+
+
 class GatewayConfig(Base):
     """Gateway/server configuration."""
 
@@ -406,6 +422,7 @@ class GatewayConfig(Base):
     port: int = 18790
     restart_mode: Literal["auto", "exec", "spawn", "exit"] = "auto"
     heartbeat: HeartbeatConfig = Field(default_factory=HeartbeatConfig)
+    quota_alerts: QuotaAlertsConfig = Field(default_factory=QuotaAlertsConfig)
 
 
 class MCPServerConfig(Base):

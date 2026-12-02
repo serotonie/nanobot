@@ -75,6 +75,12 @@ async def test_remote_proxy_with_real_gateway_chat_settings_and_renewal(
                 mutation = await _recv_until(ws, "webui_response")
                 assert mutation["ok"] is True, mutation
                 assert load_config(config_path).agents.defaults.max_tool_iterations == 2
+                await ws.send(json.dumps({"type": "webui_request", "request_id": "quota-settings",
+                                         "action": "settings.quota_alerts.update",
+                                         "payload": {"values": {"threshold_percent": 23}}}))
+                mutation = await _recv_until(ws, "webui_response")
+                assert mutation["ok"] is True, mutation
+                assert load_config(config_path).gateway.quota_alerts.threshold_percent == 23
             renewed = (await client.get(proxy.origin + "/webui/bootstrap", headers={
                 "X-Nanobot-Auth": proxy.secret,
             })).json()

@@ -512,6 +512,21 @@ class SystemSettingsHandler:
         channel_name: str | None = None,
         connect_action: str | None = None,
     ) -> SettingsRouteResult:
+        if action == "quota-alerts-update":
+            from nanobot.config.quota_alerts import update_quota_alerts
+
+            values = (request.payload or {}).get("values")
+            if not isinstance(values, dict):
+                return SettingsRouteResult.failure(400, "Quota alert settings must be an object")
+            values = cast(dict[str, Any], values)
+            try:
+                updated = await asyncio.to_thread(
+                    self.settings.config.update,
+                    lambda config: update_quota_alerts(config, values),
+                )
+            except ValueError as exc:
+                return SettingsRouteResult.failure(400, str(exc))
+            return SettingsRouteResult.success({"alerts": updated})
         if action == "sandbox-check":
             if self._sandbox_check_running:
                 return SettingsRouteResult.failure(409, "sandbox_check_busy")

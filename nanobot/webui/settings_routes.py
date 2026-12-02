@@ -123,6 +123,7 @@ _SETTINGS_ROUTES = {
     "/api/settings/network-safety/update": _SettingsRoute("capabilities", "network-update", "settings.network_safety.update"),
     "/api/settings/sandbox/check": _SettingsRoute("system", "sandbox-check", "settings.sandbox.check"),
     "/api/settings/runtime-config/update": _SettingsRoute("system", "runtime-config-update", "settings.runtime_config.update"),
+    "/api/settings/quota-alerts/update": _SettingsRoute("system", "quota-alerts-update", "settings.quota_alerts.update"),
     "/api/settings/cli-apps": _SettingsRoute("system", "cli-list"),
     "/api/settings/cli-apps/install": _SettingsRoute("system", "cli-install", "settings.cli_app.install"),
     "/api/settings/cli-apps/update": _SettingsRoute("system", "cli-update", "settings.cli_app.update"),
@@ -443,7 +444,11 @@ class WebUISettingsRouter:
         )
 
     def _handle_provider_quotas(self) -> dict[str, Any]:
-        return provider_quotas(self.settings.config.load())
+        config = self.settings.config.load()
+        return {
+            **provider_quotas(config),
+            "alerts": config.gateway.quota_alerts.model_dump(),
+        }
 
     def _model_operations(self) -> model_domain.ModelSettingsOperations:
         return model_domain.ModelSettingsOperations(

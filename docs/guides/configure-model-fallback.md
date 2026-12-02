@@ -76,8 +76,65 @@ specify a different list; the WebUI call order changes only the global chain.
 - Do not put provider keys directly in shared config files.
 - Confirm fallback models can safely receive the same prompts and files.
 - The provider quota table in Settings shows account-wide Codex and Copilot
-  limits when exposed by their APIs. Gemini and OrcaRouter quotas are marked
-  unavailable; Nanobot does not infer a remaining balance from token usage.
+  limits when exposed by their APIs. OrcaRouter shows its workspace wallet and
+  the amount available to the configured key for tools; these are not model
+  subscription quotas. Gemini API quotas are unavailable; Nanobot does not
+  infer a remaining balance from token usage.
+- OpenRouter exposes the configured API key's budget and free-model request
+  allowance, when present; DeepSeek exposes account balances; Novita exposes
+  available credit and the remaining top-up balance. These are not
+  interchangeable with subscription quotas. Other configured providers are
+  shown as unavailable until a compatible quota API has been verified.
+  Custom OpenAI-compatible endpoints do not imply a standard quota API.
+  When a custom connection's base URL exactly matches a supported official
+  endpoint, the corresponding adapter uses that connection's key; otherwise
+  its quota is unavailable. Credentials are not sent to an official endpoint
+  when an unrelated base is configured.
+  The quota panel refreshes every minute while the page is visible; the
+  existing token-usage overview remains separate from provider-reported data.
+  Lookups that do not finish within 15 seconds are reported as errors rather
+  than blocking the whole panel. They can be retried on the next refresh.
+
+## Signal quota alerts
+
+The quota panel can enable Signal alerts and configure the recipient or group
+ID, remaining-percentage threshold and polling interval. The Signal channel
+must already be enabled and connected. Alerts are disabled by default; the
+default threshold is 20% and the default interval is 300 seconds. A change can
+take up to the previous polling interval to be observed.
+
+The same settings can be changed through the CLI:
+
+```bash
+nanobot quota-alerts --enabled --recipient "+41000000000" --threshold 20 --interval 300
+nanobot quota-alerts --disabled
+nanobot quota-alerts
+```
+
+Use `--config` for a non-default configuration. The equivalent configuration
+file section is:
+
+```json
+{
+  "gateway": {
+    "quotaAlerts": {
+      "enabled": true,
+      "signalRecipient": "+41000000000",
+      "thresholdPercent": 20,
+      "intervalS": 300
+    }
+  }
+}
+```
+
+Each measurable quota window alerts below the threshold and is rearmed after
+it is observed at or above the threshold. Unavailable, unlimited and
+balance-only values do not trigger percentage alerts. The alert state is kept
+beside the configuration file and survives gateway restarts; transient Signal
+or quota failures are logged and retried. Delivery is at least once: a crash
+after Signal accepts a message but before its state is saved can cause a
+duplicate. Never delete the state file to troubleshoot without considering
+that existing low quotas may alert again.
 
 ## Troubleshooting
 

@@ -921,6 +921,7 @@ export async function fetchSettingsUsage(
 }
 
 export interface ProviderQuotaWindow {
+  kind?: "key_budget" | "free_requests";
   period_seconds?: number;
   period?: string;
   remaining_percent?: number;
@@ -933,12 +934,26 @@ export interface ProviderQuotaWindow {
 
 export interface ProviderQuota {
   provider: string;
+  label?: string;
   status: "ok" | "not_connected" | "unavailable" | "error";
   windows: ProviderQuotaWindow[];
+  balance?: { wallet_usd: number; tools_spendable_usd: number };
+  balances?: { currency: "USD" | "CNY"; amount: number; kind?: "available_credit" | "cash" }[];
 }
 
-export function fetchProviderQuotas(token: string): Promise<{ providers: ProviderQuota[] }> {
+export interface QuotaAlertSettings {
+  enabled: boolean;
+  signal_recipient: string;
+  threshold_percent: number;
+  interval_s: number;
+}
+
+export function fetchProviderQuotas(token: string): Promise<{ providers: ProviderQuota[]; alerts?: QuotaAlertSettings }> {
   return request("/api/settings/quotas", token, { cache: "no-store" }, API_READ_TIMEOUT_MS);
+}
+
+export function updateQuotaAlerts(transport: WebUIMutationTransport, values: QuotaAlertSettings): Promise<{ alerts: QuotaAlertSettings }> {
+  return mutation(transport, "settings.quota_alerts.update", { values });
 }
 
 export type UpdateChannel = "stable" | "preview";

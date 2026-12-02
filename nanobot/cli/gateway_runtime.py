@@ -473,6 +473,7 @@ def _run_claimed_gateway(
     )
     from nanobot.triggers.local_runner import run_local_trigger_queue
     from nanobot.triggers.local_store import LocalTriggerStore
+    from nanobot.webui.quota_alerts import QuotaAlertMonitor
     from nanobot.webui.recovery import RecoveryCoordinator
 
     webui_url = _webui_browser_url(config)
@@ -946,6 +947,10 @@ def _run_claimed_gateway(
                 if orphaned:
                     logger.info("Last local client disappeared; stopping on-demand gateway")
 
+            async def _monitor_quotas() -> None:
+                await bus.admission.wait_until_open()
+                await QuotaAlertMonitor(Path(config_path), channels).run()
+
             tasks.extend([
                 asyncio.create_task(
                     gateway_runtime.wait_for_shutdown_request(shutdown_event),
@@ -959,6 +964,7 @@ def _run_claimed_gateway(
                     name="nanobot-config-watcher",
                 ),
                 asyncio.create_task(_run_agent(), name="nanobot-agent-loop"),
+                asyncio.create_task(_monitor_quotas(), name="nanobot-quota-alerts"),
                 asyncio.create_task(channels.start_all(), name="nanobot-channels"),
                 asyncio.create_task(
                     run_local_trigger_queue(

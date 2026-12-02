@@ -368,8 +368,26 @@ async def test_quota_query_requires_auth_and_disables_cache(monkeypatch) -> None
     response = await _router().dispatch(None, request, path)
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
-    assert json.loads(response.body) == {"providers": []}
+    payload = json.loads(response.body)
+    assert payload["providers"] == []
+    assert payload["alerts"]["enabled"] is False
     assert calls == [True]
+
+
+@pytest.mark.asyncio
+async def test_quota_alert_settings_mutation_is_validated_and_persisted(tmp_path):
+    router = _router(config_path=tmp_path / "config.json")
+    path = "/api/settings/quota-alerts/update"
+    response = await router.dispatch(None, SimpleNamespace(path=path, headers=Headers()), path)
+    assert response.status_code == 405
+    result = await _mutate(router, _mutation_request(path, {"values": {"enabled": True}}))
+    assert result.status_code == 400
+    assert not router.settings.config.load().gateway.quota_alerts.enabled
+    values = {"enabled": True, "signal_recipient": "+123", "threshold_percent": 15, "interval_s": 60}
+    result = await _mutate(router, _mutation_request(path, {"values": values}))
+    assert result.status_code == 200
+    assert result.result == {"alerts": values}
+    assert router.settings.config.load().gateway.quota_alerts.model_dump() == values
 
 
 @pytest.mark.asyncio

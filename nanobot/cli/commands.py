@@ -92,6 +92,42 @@ from nanobot.cli.remote import app as remote_app  # noqa: E402
 
 app.add_typer(remote_app, name="remote")
 
+
+@app.command("quota-alerts")
+def quota_alerts(
+    enabled: bool | None = typer.Option(None, "--enabled/--disabled", help="Enable or disable Signal alerts"),
+    recipient: str | None = typer.Option(None, "--recipient", help="Signal phone number, UUID or group ID"),
+    threshold: int | None = typer.Option(None, "--threshold", help="Remaining quota percentage (1-100)"),
+    interval: int | None = typer.Option(None, "--interval", help="Polling interval in seconds (60-86400)"),
+    config_path: Path | None = typer.Option(None, "--config", "-c", help="Path to config file"),
+) -> None:
+    """Configure continuous quota alerts."""
+    from nanobot.config.loader import get_config_path
+    from nanobot.config.quota_alerts import update_quota_alerts
+    from nanobot.webui.settings_services import WebUISettingsConfig
+
+    values = {
+        key: value for key, value in {
+            "enabled": enabled, "signal_recipient": recipient,
+            "threshold_percent": threshold, "interval_s": interval,
+        }.items() if value is not None
+    }
+    service = WebUISettingsConfig(config_path or get_config_path())
+    try:
+        if values:
+            result = service.update(lambda config: update_quota_alerts(config, values))
+        else:
+            result = service.load().gateway.quota_alerts.model_dump()
+    except ValueError as exc:
+        typer.echo(f"Invalid quota alert settings: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(
+        f"Quota alerts: {'enabled' if result['enabled'] else 'disabled'}; "
+        f"threshold {result['threshold_percent']}%; interval {result['interval_s']}s; "
+        f"Signal recipient: {'configured' if result['signal_recipient'] else 'not configured'}"
+    )
+
+
 def version_callback(value: bool):
     if value:
         console.print(f"{__logo__} nanobot v{__version__}")

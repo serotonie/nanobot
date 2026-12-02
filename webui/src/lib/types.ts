@@ -751,6 +751,22 @@ export interface SandboxCheck {
   supported_backend: "bwrap" | "seatbelt" | null;
 }
 
+export interface ProviderActivityCall {
+  id: string | number;
+  started_at_ms: number;
+  provider: string;
+  model: string;
+  source: string;
+  stream: boolean | number;
+  duration_ms?: number;
+  finish_reason?: string;
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  total_tokens?: number | null;
+  error_kind?: string | null;
+  error_status_code?: number | null;
+}
+
 export interface SettingsPayload {
   runtime_config?: Record<string, RuntimeConfigValue>;
   surface?: RuntimeSurface;
@@ -1670,6 +1686,7 @@ export type InboundEvent =
       text_from_seq?: number;
     } & InboundTurnMetadata)
   | { event: "pairing_changed" }
+  | { event: "provider_activity"; revision: number; active: ProviderActivityCall[]; recorded: boolean }
   | {
       event: "runtime_model_updated";
       model_name: string;

@@ -781,12 +781,14 @@ class WebSocketChannel(BaseChannel):
                         self._server = None
 
         disconnect_pairing = self._outbound.bind_pairing(self.bus, channel=self.name)
+        disconnect_activity = self._outbound.bind_provider_activity(self.bus, channel=self.name)
         task = asyncio.create_task(runner())
         self._server_task = task
         try:
             await task
         finally:
             disconnect_pairing()
+            disconnect_activity()
             prune_task.cancel()
             await asyncio.gather(prune_task, return_exceptions=True)
             self._uploads.store.clear()

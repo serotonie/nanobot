@@ -353,6 +353,30 @@ async def test_usage_query_runs_off_the_event_loop(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
+async def test_activity_requires_auth_and_disables_cache(monkeypatch) -> None:
+    path = "/api/settings/activity"
+    request = SimpleNamespace(path=path, headers=Headers())
+    fields = ("id", "started_at_ms", "duration_ms", "provider", "model", "source",
+              "stream", "finish_reason", "input_tokens", "output_tokens", "total_tokens",
+              "error_kind", "error_status_code")
+    row = {field: None for field in fields}
+    row.update(provider="example", extra_private_field="private")
+    store = SimpleNamespace(recent_calls=lambda **_: [row])
+    monkeypatch.setattr("nanobot.webui.settings_routes.get_llm_usage_store", lambda: store)
+    monkeypatch.setattr("nanobot.webui.settings_routes.activity_snapshot", lambda: {
+        "revision": 7, "active": [], "recorded": False,
+    })
+    assert (await _router(authorized=False).dispatch(None, request, path)).status_code == 401
+    response = await _router().dispatch(None, request, path)
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert json.loads(response.body) == {
+        "revision": 7, "active": [], "recorded": False,
+        "recent": [{key: row[key] for key in fields}],
+    }
+
+
+@pytest.mark.asyncio
 async def test_quota_query_requires_auth_and_disables_cache(monkeypatch) -> None:
     path = "/api/settings/quotas"
     request = SimpleNamespace(path=path, headers=Headers())

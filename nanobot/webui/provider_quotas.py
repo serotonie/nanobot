@@ -292,9 +292,9 @@ def provider_quotas(config: Config) -> dict[str, object]:
     custom: list[tuple[str, ProviderConfig]] = [
         (name, settings)
         for name, settings in (resolved.providers.model_extra or {}).items()
-        if isinstance(settings, ProviderConfig) and (settings.api_key or settings.api_base)
+        if isinstance(settings, ProviderConfig) and settings.api_base and settings.api_base.strip()
     ]
-    if resolved.providers.custom.api_key or resolved.providers.custom.api_base:
+    if resolved.providers.custom.api_base and resolved.providers.custom.api_base.strip():
         custom.insert(0, ("custom", resolved.providers.custom))
     jobs: list[tuple[str, str | None, Future[dict[str, object]]]] = [
         ("openai_codex", None, _EXECUTOR.submit(_codex, resolved)),

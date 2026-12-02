@@ -29,6 +29,7 @@ from nanobot.bus.runtime_events import SubagentTaskChanged
 from nanobot.context_graph import ContextGraph, ContextGraphParts, graph_from_parts
 from nanobot.context_sources import PromptSourcesEvent
 from nanobot.events import ModelRequestEvent
+from nanobot.llm_usage.activity import ProviderActivityChanged, subscribe_activity
 from nanobot.pairing.events import PairingChanged
 from nanobot.session.display_history import HISTORY_GENERATION_METADATA_KEY
 from nanobot.session.webui_turns import (
@@ -162,6 +163,31 @@ class WebUIOutboundDelivery:
 
         return bus.subscribe(queue_changed, PairingChanged)
 
+    def bind_provider_activity(self, bus: MessageBus, *, channel: str) -> Callable[[], None]:
+        loop = asyncio.get_running_loop()
+        active = True
+
+        async def queue_changed(event: ProviderActivityChanged) -> None:
+            await bus.publish_event(event, channel=channel, chat_id="*")
+
+        disconnect_bus = bus.subscribe(queue_changed, ProviderActivityChanged)
+
+        def publish(snapshot: dict[str, object]) -> None:
+            def dispatch() -> None:
+                if active:
+                    bus.publish_nowait(ProviderActivityChanged(snapshot))
+            loop.call_soon_threadsafe(dispatch)
+
+        disconnect_activity = subscribe_activity(publish)
+
+        def disconnect() -> None:
+            nonlocal active
+            active = False
+            disconnect_activity()
+            disconnect_bus()
+
+        return disconnect
+
     def discard(self, chat_id: str, *, complete: bool = False) -> None:
         """Forget unclosed streams when a turn ends or its chat is discarded."""
         if not complete or self._temporary_chats.should_persist_transcript(chat_id):
@@ -285,6 +311,13 @@ class WebUIOutboundDelivery:
                 self._transport.webui_recipients("authenticated_webui"),
                 {"event": "pairing_changed"},
                 label=" pairing_changed ",
+            )
+            return
+        if isinstance(event, ProviderActivityChanged):
+            await self._fanout(
+                self._transport.webui_recipients("authenticated_webui"),
+                {"event": "provider_activity", **event.snapshot},
+                label=" provider_activity ",
             )
             return
         if isinstance(event, RetryWaitEvent):

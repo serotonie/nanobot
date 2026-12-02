@@ -4,6 +4,7 @@ import asyncio
 import json
 import sqlite3
 import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import closing
 from dataclasses import asdict
@@ -11,6 +12,7 @@ from dataclasses import asdict
 import pytest
 
 from nanobot.config.schema import ModelPresetConfig
+from nanobot.llm_usage.activity import active_calls, subscribe_activity
 from nanobot.llm_usage.context import current_llm_usage_source, llm_usage_source
 from nanobot.llm_usage.models import LLMCallRecord
 from nanobot.llm_usage.service import record_llm_call
@@ -81,6 +83,78 @@ class _StreamingProvider(LLMProvider):
 
     def get_default_model(self) -> str:
         return "test-model"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True])
+async def test_active_calls_are_private_and_cleared_on_cancellation(stream: bool) -> None:
+    provider = _BlockingProvider(provider_name="test-provider")
+    provider.set_llm_call_observer(lambda _: None)
+    updates: list[dict[str, object]] = []
+    unsubscribe = subscribe_activity(updates.append)
+    call = provider.chat_stream_with_retry if stream else provider.chat_with_retry
+    with llm_usage_source("cron"):
+        tasks = [asyncio.create_task(call(
+            messages=[{"role": "user", "content": "private-message"}],
+            model="test-model",
+        )) for _ in range(2)]
+    try:
+        for _ in range(20):
+            if len(active_calls()) == 2:
+                break
+            await asyncio.sleep(0)
+        calls = active_calls()
+        assert len(calls) == 2
+        assert len({item["id"] for item in calls}) == 2
+        assert all(item["provider"] == "test-provider" and item["source"] == "cron"
+                   and item["stream"] is stream for item in calls)
+        assert "private-message" not in repr(calls)
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        unsubscribe()
+    assert active_calls() == []
+    assert [len(item["active"]) for item in updates] == [1, 2, 1, 0]
+    assert [item["revision"] for item in updates] == sorted(item["revision"] for item in updates)
+    assert "private-message" not in repr(updates)
+
+
+def test_recent_calls_only_expose_usage_metadata(tmp_path) -> None:
+    store = LLMUsageStore(tmp_path / "usage.sqlite3")
+    store.record(LLMCallRecord(
+        started_at_ms=time.time_ns() // 1_000_000, duration_ms=25, provider="test", model="model", source="user",
+        stream=False, finish_reason="error", error_kind="untrusted private error",
+    ))
+    calls = store.recent_calls()
+    assert len(calls) == 1
+    assert calls[0]["error_kind"] == "other"
+    assert calls[0]["duration_ms"] == 25
+    assert "private" not in repr(calls)
+
+
+@pytest.mark.asyncio
+async def test_live_events_include_completion_after_usage_is_persisted(tmp_path, monkeypatch) -> None:
+    store = LLMUsageStore(tmp_path / "usage.sqlite3")
+    monkeypatch.setattr("nanobot.llm_usage.service.get_llm_usage_store", lambda: store)
+    provider = _NoRetryProvider(iter([LLMResponse(
+        content="private-response", usage=LLMUsage.reported(input_tokens=2, output_tokens=1),
+    )]))
+    provider.set_llm_call_observer(record_llm_call)
+    events: list[dict[str, object]] = []
+    unsubscribe = subscribe_activity(events.append)
+    try:
+        await provider.chat_with_retry(
+            messages=[{"role": "user", "content": "private-prompt"}],
+        )
+    finally:
+        unsubscribe()
+    assert len(events) == 3
+    assert events[0]["active"]
+    assert events[1]["active"] == []
+    assert events[2]["recorded"] is True
+    assert store.recent_calls(limit=1)[0]["total_tokens"] == 3
+    assert "private-" not in repr(events)
 
 
 @pytest.mark.asyncio

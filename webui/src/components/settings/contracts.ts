@@ -4,6 +4,7 @@ export type SettingsExitGuard = (leave: () => void, options?: { promptRestart?: 
 
 export type SettingsSectionKey =
   | "overview"
+  | "activity"
   | "about"
   | "appearance"
   | "notifications"

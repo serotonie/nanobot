@@ -7,6 +7,7 @@ from typing import Any, Literal
 from loguru import logger
 
 from nanobot.config.paths import get_data_dir
+from nanobot.llm_usage.activity import notify_recorded
 from nanobot.llm_usage.models import LLMCallRecord
 from nanobot.llm_usage.store import LLMUsageStore
 
@@ -54,6 +55,7 @@ def record_llm_call(call: LLMCallRecord) -> None:
     """Default fail-open callback attached to gateway provider snapshots."""
     try:
         get_llm_usage_store().record(call)
+        notify_recorded()
     except Exception:
         logger.exception("failed to record LLM usage")
 

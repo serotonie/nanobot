@@ -799,7 +799,27 @@
       "title": "设置",
       "ariaLabel": "设置分区"
     },
+    "activity": {
+      "title": "供应商活动",
+      "description": "实时调用和近期用量，不包含对话内容。",
+      "map": "供应商地图",
+      "disconnected": "连接中断，正在重试…",
+      "live": "实时",
+      "loading": "正在加载活动…",
+      "noProviders": "尚未配置供应商。",
+      "activeCount_one": "{{count}} 个进行中",
+      "activeCount_other": "{{count}} 个进行中",
+      "calls": "调用",
+      "retention": "显示进行中的调用和按开始时间排序的最近 50 次调用。重新连接后将恢复最新状态。",
+      "noCalls": "尚无调用记录。",
+      "inProgress": "进行中",
+      "failed": "失败或已取消",
+      "completed": "已完成",
+      "tokens_one": "{{value}} 个 token",
+      "tokens_other": "{{value}} 个 token"
+    },
     "nav": {
+      "activity": "活动",
       "about": "关于",
       "capabilities": "功能",
       "general": "通用",
@@ -1329,6 +1349,7 @@
       "workspace": "工作目录"
     },
     "quotas": {
+      "noProviders": "没有已连接的供应商。",
       "title": "提供商配额",
       "refresh": "刷新",
       "accountWide": "数值可能适用于账户、工作区或 API 密钥，并与其他应用共享。",

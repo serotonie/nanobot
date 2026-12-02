@@ -14,6 +14,7 @@ from nanobot.channels.manager import ChannelManager
 from nanobot.channels.websocket import runtime
 from nanobot.channels.websocket.runtime import WebSocketChannel, WebSocketConfig
 from nanobot.config.schema import Config
+from nanobot.llm_usage.activity import notify_recorded
 from nanobot.runtime_admission import RuntimeBusyError
 from nanobot.session.manager import SessionManager
 from nanobot.webui.gateway_services import build_gateway_services
@@ -104,6 +105,34 @@ async def _wait_for_connection_cleanup(
 async def _wait_for_retire_tasks(channel: WebSocketChannel) -> None:
     while channel._outbound_retire_tasks:
         await asyncio.sleep(0)
+
+
+@pytest.mark.asyncio
+async def test_provider_activity_fanout_only_reaches_authenticated_webui() -> None:
+    channel = _channel()
+    authenticated = _RecordingConnection()
+    other = _RecordingConnection()
+    channel._webui_connections.add(cast(Any, authenticated))
+    channel._attach(cast(Any, authenticated), "webui-chat")
+    channel._attach(cast(Any, other), "chat")
+    unsubscribe = channel._outbound.bind_provider_activity(channel.bus, channel="websocket")
+    try:
+        notify_recorded()
+        msg = await asyncio.wait_for(channel.bus.consume_outbound(), 2)
+        await channel.send(msg)
+        payload = json.loads(await asyncio.wait_for(authenticated.sent.get(), 2))
+        assert payload["event"] == "provider_activity"
+        assert payload["recorded"] is True
+        assert isinstance(payload["revision"], int)
+        assert payload["active"] == []
+        assert other.sent.empty()
+        unsubscribe()
+        notify_recorded()
+        await asyncio.sleep(0)
+        assert channel.bus.outbound.empty()
+    finally:
+        unsubscribe()
+        await channel.stop()
 
 
 @pytest.mark.asyncio

@@ -177,6 +177,24 @@ def test_configured_unsupported_and_custom_providers_are_explicit(monkeypatch):
     assert {"provider": "my-provider", "label": "My provider", "status": "unavailable", "windows": []} in providers
 
 
+def test_removed_and_incomplete_custom_connections_have_no_quota(monkeypatch):
+    config = Config.model_validate({"providers": {
+        "removed": {},
+        "key-only": {"apiKey": "fixture"},
+        "local": {"apiBase": "http://localhost:8000/v1"},
+    }})
+    for name in ("_codex", "_copilot", "_orcarouter", "_openrouter", "_deepseek", "_novita"):
+        monkeypatch.setattr(
+            quotas, name,
+            lambda _config, name=name: {"provider": name, "status": "not_connected", "windows": []},
+        )
+    providers = quotas.provider_quotas(config)["providers"]
+    names = {item["provider"] for item in providers}
+    assert "removed" not in names
+    assert "key-only" not in names
+    assert "local" in names
+
+
 def test_custom_provider_with_exact_known_base_uses_its_own_key(monkeypatch):
     config = Config.model_validate({"providers": {"custom-router": {
         "apiKey": "custom-key", "apiBase": "https://openrouter.ai/api/v1/", "displayName": "Router",

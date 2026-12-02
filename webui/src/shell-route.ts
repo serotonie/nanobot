@@ -17,6 +17,7 @@ export type ShellRoute = {
 const SETTINGS_SECTION_KEYS: SettingsSectionKey[] = [
   "capabilities",
   "overview",
+  "activity",
   "about",
   "appearance",
   "notifications",

@@ -799,12 +799,32 @@
       "title": "Settings",
       "ariaLabel": "Settings sections"
     },
+    "activity": {
+      "title": "Provider activity",
+      "description": "Live calls and recent usage, without conversation content.",
+      "map": "Provider map",
+      "disconnected": "Connection lost; retrying…",
+      "live": "Live",
+      "loading": "Loading activity…",
+      "noProviders": "No providers configured.",
+      "activeCount_one": "{{count}} active",
+      "activeCount_other": "{{count}} active",
+      "calls": "Calls",
+      "retention": "In progress and the 50 most recent calls by start time. Reconnecting restores the latest state.",
+      "noCalls": "No calls recorded yet.",
+      "inProgress": "In progress",
+      "failed": "Failed or cancelled",
+      "completed": "Completed",
+      "tokens_one": "{{value}} token",
+      "tokens_other": "{{value}} tokens"
+    },
     "nav": {
       "about": "About",
       "capabilities": "Capabilities",
       "general": "General",
       "byok": "BYOK",
       "overview": "Overview",
+      "activity": "Activity",
       "appearance": "Appearance",
       "notifications": "Notifications",
       "models": "Models",
@@ -1329,6 +1349,7 @@
       "workspace": "Working directory"
     },
     "quotas": {
+      "noProviders": "No connected providers.",
       "title": "Provider quotas",
       "refresh": "Refresh",
       "accountWide": "Values may apply to an account, workspace, or API key and be shared with other apps.",

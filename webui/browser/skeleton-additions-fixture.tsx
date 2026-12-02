@@ -68,6 +68,11 @@ export function installSkeletonPreviewApi() {
     const bodies: Record<string, unknown> = {
       "/api/settings": previewSettings,
       "/api/settings/usage": { days: [] } satisfies NonNullable<SettingsPayload["usage"]>,
+      "/api/settings/activity": {
+        revision: 1,
+        active: [],
+        recent: [],
+      },
       "/api/webui/automations": { jobs }, "/api/settings/nanobot-features": { features: [], enabled_count: 0, requires_restart: false },
       "/api/settings/cli-apps": { apps: [], installed_count: 0 }, "/api/settings/mcp-presets": { presets: [], installed_count: 0 },
     };

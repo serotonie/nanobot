@@ -619,7 +619,27 @@
       "title": "Ajustes",
       "ariaLabel": "Secciones de ajustes"
     },
+    "activity": {
+      "title": "Actividad de proveedores",
+      "description": "Llamadas en directo y uso reciente, sin contenido de conversaciones.",
+      "map": "Mapa de proveedores",
+      "disconnected": "Conexión perdida; reintentando…",
+      "live": "En directo",
+      "loading": "Cargando actividad…",
+      "noProviders": "No hay proveedores configurados.",
+      "activeCount_one": "{{count}} activa",
+      "activeCount_other": "{{count}} activas",
+      "calls": "Llamadas",
+      "retention": "Llamadas en curso y las 50 más recientes por hora de inicio. Al reconectar se restablece el estado actual.",
+      "noCalls": "Todavía no hay llamadas registradas.",
+      "inProgress": "En curso",
+      "failed": "Fallida o cancelada",
+      "completed": "Completada",
+      "tokens_one": "{{value}} token",
+      "tokens_other": "{{value}} tokens"
+    },
     "nav": {
+      "activity": "Actividad",
       "about": "Acerca de",
       "capabilities": "Funciones",
       "general": "General",
@@ -938,6 +958,7 @@
       "workspace": "Directorio de trabajo"
     },
     "quotas": {
+      "noProviders": "No hay proveedores conectados.",
       "title": "Cuotas de proveedores",
       "refresh": "Actualizar",
       "accountWide": "Los valores pueden corresponder a una cuenta, espacio de trabajo o clave API y compartirse con otras aplicaciones.",

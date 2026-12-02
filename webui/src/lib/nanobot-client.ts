@@ -99,6 +99,7 @@ type SessionUpdateHandler = (
 ) => void;
 type SidebarStateUpdateHandler = (state: SidebarStatePayload) => void;
 type PairingChangeHandler = () => void;
+type ProviderActivityHandler = (event: Extract<InboundEvent, { event: "provider_activity" }>) => void;
 type RunStatusHandler = (chatId: string, state: RunState) => void;
 
 /** Structured errors surfaced to the UI.
@@ -252,6 +253,7 @@ export class NanobotClient {
   private errorHandlers = new Set<ErrorHandler>();
   private taskNoticeHandlers = new Set<(notice: TaskNotice) => void>();
   private pairingChangeHandlers = new Set<PairingChangeHandler>();
+  private providerActivityHandlers = new Set<ProviderActivityHandler>();
   private readyHandlers = new Set<() => void>();
   private chatHandlers = new Map<string, Set<EventHandler>>();
   private transcriptHandlers = new Map<string, { handler: EventHandler }>();
@@ -340,6 +342,11 @@ export class NanobotClient {
   onPairingChange(handler: PairingChangeHandler): Unsubscribe {
     this.pairingChangeHandlers.add(handler);
     return () => { this.pairingChangeHandlers.delete(handler); };
+  }
+
+  onProviderActivity(handler: ProviderActivityHandler): Unsubscribe {
+    this.providerActivityHandlers.add(handler);
+    return () => { this.providerActivityHandlers.delete(handler); };
   }
 
   onReady(handler: () => void): Unsubscribe {
@@ -1092,6 +1099,24 @@ export class NanobotClient {
     if (parsed.event === "pairing_changed") {
       for (const handler of this.pairingChangeHandlers) {
         try { handler(); } catch { /* One listener must not block another pairing refresh. */ }
+      }
+      return;
+    }
+
+    if (parsed.event === "provider_activity") {
+      if (!Number.isSafeInteger(parsed.revision) || parsed.revision < 0
+        || !Array.isArray(parsed.active) || typeof parsed.recorded !== "boolean"
+        || !parsed.active.every(call => call !== null && typeof call === "object"
+          && typeof call.id === "string" && call.id.length > 0
+          && Number.isSafeInteger(call.started_at_ms) && call.started_at_ms >= 0
+          && call.started_at_ms <= 8_640_000_000_000_000
+          && typeof call.provider === "string" && typeof call.model === "string"
+          && typeof call.source === "string" && typeof call.stream === "boolean")) {
+        console.warn("Invalid provider activity event");
+        return;
+      }
+      for (const handler of this.providerActivityHandlers) {
+        try { handler(parsed); } catch { /* One listener must not block other activity consumers. */ }
       }
       return;
     }

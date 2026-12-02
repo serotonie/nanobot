@@ -52,6 +52,7 @@ from nanobot.command.builtin import cmd_dream
 from nanobot.command.router import CommandContext
 from nanobot.config.loader import load_config, save_config
 from nanobot.config.schema import Config, ModelAPIConfig, ModelPresetConfig
+from nanobot.llm_usage.activity import track_call
 from nanobot.pairing.events import PairingChanged
 from nanobot.providers.base import LLMUsage
 from nanobot.runtime_context import RUNTIME_CONTEXT_INPUT_META, WEBUI_QUOTE_SOURCE
@@ -86,6 +87,30 @@ from nanobot.webui.settings_api import settings_payload, update_provider_setting
 from .ws_test_client import http_get as _http_get
 
 _PORT = 0
+
+
+@pytest.mark.asyncio
+async def test_live_provider_activity_reaches_a_real_webui_socket(start_listener, tmp_path) -> None:
+    bus = MessageBus()
+    channel = _ch(bus, session_manager=SessionManager(tmp_path))
+    port, _task = await start_listener(channel)
+    token = channel.gateway.tokens.issue_token(300, audience="webui")
+    provider = MagicMock(provider_name="example", has_llm_call_observer=True)
+    async with websockets.connect(f"ws://127.0.0.1:{port}/ws?token={token}") as client:
+        assert json.loads(await asyncio.wait_for(client.recv(), 5))["event"] == "ready"
+        async with asyncio.timeout(5):
+            while not channel._conn_chats:
+                await asyncio.sleep(0)
+        with track_call(provider, {"model": "fixture-model", "messages": ["private"]}, stream=False):
+            await channel.send(await asyncio.wait_for(bus.consume_outbound(), 5))
+            started = json.loads(await asyncio.wait_for(client.recv(), 5))
+            assert started["event"] == "provider_activity"
+            assert started["active"][0]["provider"] == "example"
+            assert "private" not in repr(started)
+        await channel.send(await asyncio.wait_for(bus.consume_outbound(), 5))
+        finished = json.loads(await asyncio.wait_for(client.recv(), 5))
+        assert finished["active"] == []
+        assert finished["revision"] > started["revision"]
 
 
 async def _register_running_turn(

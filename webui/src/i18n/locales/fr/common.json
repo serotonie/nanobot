@@ -619,12 +619,32 @@
       "title": "Réglages",
       "ariaLabel": "Sections des réglages"
     },
+    "activity": {
+      "title": "Activité des fournisseurs",
+      "description": "Appels en cours et utilisation récente, sans contenu des conversations.",
+      "map": "Carte des fournisseurs",
+      "disconnected": "Connexion perdue ; nouvelle tentative…",
+      "live": "En direct",
+      "loading": "Chargement de l’activité…",
+      "noProviders": "Aucun fournisseur configuré.",
+      "activeCount_one": "{{count}} appel actif",
+      "activeCount_other": "{{count}} appels actifs",
+      "calls": "Appels",
+      "retention": "Appels en cours et 50 derniers appels selon leur heure de début. La reconnexion rétablit l’état actuel.",
+      "noCalls": "Aucun appel enregistré.",
+      "inProgress": "En cours",
+      "failed": "Échec ou annulation",
+      "completed": "Terminé",
+      "tokens_one": "{{value}} token",
+      "tokens_other": "{{value}} tokens"
+    },
     "nav": {
       "about": "À propos",
       "capabilities": "Fonctionnalités",
       "general": "Général",
       "byok": "BYOK",
       "overview": "Vue d’ensemble",
+      "activity": "Activité",
       "appearance": "Apparence",
       "notifications": "Notifications",
       "models": "Modèles",
@@ -938,6 +958,7 @@
       "workspace": "Dossier de travail"
     },
     "quotas": {
+      "noProviders": "Aucun fournisseur connecté.",
       "title": "Quotas des fournisseurs",
       "refresh": "Actualiser",
       "accountWide": "Les valeurs peuvent concerner un compte, un espace de travail ou une clé API et être partagées avec d'autres applications.",

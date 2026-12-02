@@ -26,6 +26,7 @@ import type {
   PairingPayload,
   PromptIndex,
   ProviderCreationUpdate,
+  ProviderActivityCall,
   ProviderModelsPayload,
   ProviderOAuthCompletionResult,
   ProviderOAuthLoginResult,
@@ -950,6 +951,14 @@ export interface QuotaAlertSettings {
 
 export function fetchProviderQuotas(token: string): Promise<{ providers: ProviderQuota[]; alerts?: QuotaAlertSettings }> {
   return request("/api/settings/quotas", token, { cache: "no-store" }, API_READ_TIMEOUT_MS);
+}
+
+export function fetchProviderActivity(token: string, signal?: AbortSignal): Promise<{
+  revision: number;
+  active: ProviderActivityCall[];
+  recent: ProviderActivityCall[];
+}> {
+  return request("/api/settings/activity", token, { cache: "no-store", signal }, API_READ_TIMEOUT_MS);
 }
 
 export function updateQuotaAlerts(transport: WebUIMutationTransport, values: QuotaAlertSettings): Promise<{ alerts: QuotaAlertSettings }> {

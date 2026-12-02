@@ -302,6 +302,27 @@ describe("NanobotClient", () => {
     client.close();
   });
 
+  it("delivers provider activity only to current listeners", () => {
+    const client = new NanobotClient({ url: "ws://test", socketFactory: (url) => new FakeSocket(url) as unknown as WebSocket });
+    const activity = vi.fn();
+    client.onProviderActivity(() => { throw new Error("view failed"); });
+    const unsubscribe = client.onProviderActivity(activity);
+    client.connect();
+    lastSocket().fakeOpen();
+    const event = { event: "provider_activity", revision: 1, active: [], recorded: false };
+    lastSocket().fakeMessage(event);
+    expect(activity).toHaveBeenCalledWith(event);
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    lastSocket().fakeMessage({ ...event, active: [null] });
+    expect(activity).toHaveBeenCalledTimes(1);
+    expect(warning).toHaveBeenCalledWith("Invalid provider activity event");
+    warning.mockRestore();
+    unsubscribe();
+    lastSocket().fakeMessage(event);
+    expect(activity).toHaveBeenCalledTimes(1);
+    client.close();
+  });
+
   it("emits live task notices without mounted chats, not when the chat replays", () => {
     const client = new NanobotClient({ url: "ws://test", reconnect: false,
       socketFactory: (url) => new FakeSocket(url) as unknown as WebSocket });

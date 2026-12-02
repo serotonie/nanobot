@@ -18,7 +18,12 @@ async function withClient(fixture: ReactElement, webuiCapabilities?: string[]) {
     import("@/providers/ClientProvider"),
     import("@/lib/nanobot-client"),
   ]);
-  const client = new NanobotClient({ url: "ws://127.0.0.1:8765", reconnect: false });
+  const activityFixture = fixtureCase === "skeleton-additions" && parameters.get("section") === "activity";
+  const url = activityFixture
+    ? `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/provider-activity-fixture`
+    : "ws://127.0.0.1:8765";
+  const client = new NanobotClient({ url, reconnect: false });
+  if (activityFixture) client.connect();
   return <ClientProvider client={client} token="fixture" webuiCapabilities={webuiCapabilities}>{fixture}</ClientProvider>;
 }
 

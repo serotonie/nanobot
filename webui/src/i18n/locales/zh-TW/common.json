@@ -619,7 +619,27 @@
       "title": "設定",
       "ariaLabel": "設定區段"
     },
+    "activity": {
+      "title": "供應商活動",
+      "description": "即時呼叫和近期用量，不包含對話內容。",
+      "map": "供應商地圖",
+      "disconnected": "連線中斷，正在重試…",
+      "live": "即時",
+      "loading": "正在載入活動…",
+      "noProviders": "尚未設定供應商。",
+      "activeCount_one": "{{count}} 個進行中",
+      "activeCount_other": "{{count}} 個進行中",
+      "calls": "呼叫",
+      "retention": "顯示進行中的呼叫及依開始時間排序的最近 50 次呼叫。重新連線後將恢復最新狀態。",
+      "noCalls": "尚無呼叫紀錄。",
+      "inProgress": "進行中",
+      "failed": "失敗或已取消",
+      "completed": "已完成",
+      "tokens_one": "{{value}} 個 token",
+      "tokens_other": "{{value}} 個 token"
+    },
     "nav": {
+      "activity": "活動",
       "about": "關於",
       "capabilities": "功能",
       "general": "一般",
@@ -938,6 +958,7 @@
       "workspace": "工作目錄"
     },
     "quotas": {
+      "noProviders": "沒有已連線的供應商。",
       "title": "供應商配額",
       "refresh": "重新整理",
       "accountWide": "數值可能適用於帳戶、工作區或 API 金鑰，並與其他應用程式共用。",

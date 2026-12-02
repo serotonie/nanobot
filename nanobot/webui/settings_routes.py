@@ -15,6 +15,8 @@ from nanobot.agent.tools.mcp_oauth import MCP_OAUTH_CALLBACK_PATH
 from nanobot.bus.queue import MessageBus
 from nanobot.channels.registry import load_channel_plugin
 from nanobot.channels.validation import validate_channel_config
+from nanobot.llm_usage.activity import activity_snapshot
+from nanobot.llm_usage.service import get_llm_usage_store
 from nanobot.pairing import approve_code, deny_code, list_pending
 from nanobot.pairing.events import PairingChanged
 from nanobot.webui import settings_capabilities as capability_domain
@@ -238,7 +240,7 @@ class WebUISettingsRouter:
             return self._error_response(405, "WebUI mutations require an authenticated WebSocket")
         if path == MCP_OAUTH_CALLBACK_PATH:
             return self._handle_mcp_oauth_callback(request)
-        if path not in {"/api/settings", "/api/settings/usage", "/api/settings/quotas", "/api/settings/mcp-oauth/status"} and path not in _SETTINGS_ROUTES:
+        if path not in {"/api/settings", "/api/settings/usage", "/api/settings/activity", "/api/settings/quotas", "/api/settings/mcp-oauth/status"} and path not in _SETTINGS_ROUTES:
             return None
         if not self._authorized(request):
             return self._unauthorized()
@@ -248,6 +250,19 @@ class WebUISettingsRouter:
             return await asyncio.to_thread(self._handle_settings)
         if path == "/api/settings/usage":
             return await asyncio.to_thread(self._handle_settings_usage, request)
+        if path == "/api/settings/activity":
+            snapshot = activity_snapshot()
+            rows = await asyncio.to_thread(get_llm_usage_store().recent_calls, limit=50)
+            fields = (
+                "id", "started_at_ms", "duration_ms", "provider", "model", "source",
+                "stream", "finish_reason", "input_tokens", "output_tokens", "total_tokens",
+                "error_kind", "error_status_code",
+            )
+            recent = [{key: row[key] for key in fields} for row in rows]
+            return http_json_response(
+                {**snapshot, "recent": recent},
+                extra_headers=[("Cache-Control", "no-store")],
+            )
         if path == "/api/settings/quotas":
             payload = await asyncio.to_thread(self._handle_provider_quotas)
             return http_json_response(payload, extra_headers=[("Cache-Control", "no-store")])

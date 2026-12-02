@@ -26,6 +26,7 @@ from nanobot.events import (
     RetryStatusEvent,
     RetryWaitEvent,
 )
+from nanobot.llm_usage.activity import track_call
 from nanobot.llm_usage.types import LLMUsage as LLMUsage
 from nanobot.providers.compaction import (
     NativeCompaction,
@@ -477,6 +478,10 @@ class LLMProvider(ABC):
     def set_llm_call_observer(self, observer: LLMCallObserver | None) -> None:
         """Attach a fail-open observer for each physical retry-managed call."""
         self._llm_call_observer = observer
+
+    @property
+    def has_llm_call_observer(self) -> bool:
+        return self._llm_call_observer is not None
 
     def _usage_for_call(
         self,
@@ -1078,14 +1083,15 @@ class LLMProvider(ABC):
         started_at_ms = time.time_ns() // 1_000_000
         started_at_ns = time.monotonic_ns()
         try:
-            provider_context = kwargs.pop("provider_context", None)
-            if isinstance(provider_context, ProviderCallContext):
-                response = await self.chat_with_context(
-                    provider_context=provider_context,
-                    **kwargs,
-                )
-            else:
-                response = await self.chat(**kwargs)
+            with track_call(self, kwargs, stream=False):
+                provider_context = kwargs.pop("provider_context", None)
+                if isinstance(provider_context, ProviderCallContext):
+                    response = await self.chat_with_context(
+                        provider_context=provider_context,
+                        **kwargs,
+                    )
+                else:
+                    response = await self.chat(**kwargs)
         except asyncio.CancelledError:
             self._observe_llm_call(
                 LLMResponse(
@@ -1224,14 +1230,15 @@ class LLMProvider(ABC):
             return response
 
         try:
-            provider_context = kwargs.pop("provider_context", None)
-            if isinstance(provider_context, ProviderCallContext):
-                response = await self.chat_stream_with_context(
-                    provider_context=provider_context,
-                    **kwargs,
-                )
-            else:
-                response = await self.chat_stream(**kwargs)
+            with track_call(self, kwargs, stream=True):
+                provider_context = kwargs.pop("provider_context", None)
+                if isinstance(provider_context, ProviderCallContext):
+                    response = await self.chat_stream_with_context(
+                        provider_context=provider_context,
+                        **kwargs,
+                    )
+                else:
+                    response = await self.chat_stream(**kwargs)
         except asyncio.CancelledError:
             self._observe_llm_call(
                 LLMResponse(

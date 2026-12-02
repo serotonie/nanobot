@@ -619,7 +619,27 @@
       "title": "Cài đặt",
       "ariaLabel": "Mục cài đặt"
     },
+    "activity": {
+      "title": "Hoạt động nhà cung cấp",
+      "description": "Cuộc gọi trực tiếp và mức sử dụng gần đây, không có nội dung hội thoại.",
+      "map": "Sơ đồ nhà cung cấp",
+      "disconnected": "Mất kết nối; đang thử lại…",
+      "live": "Trực tiếp",
+      "loading": "Đang tải hoạt động…",
+      "noProviders": "Chưa có nhà cung cấp nào được cấu hình.",
+      "activeCount_one": "{{count}} đang chạy",
+      "activeCount_other": "{{count}} đang chạy",
+      "calls": "Cuộc gọi",
+      "retention": "Các cuộc gọi đang chạy và 50 cuộc gọi gần nhất theo thời gian bắt đầu. Kết nối lại sẽ khôi phục trạng thái mới nhất.",
+      "noCalls": "Chưa có cuộc gọi nào được ghi lại.",
+      "inProgress": "Đang chạy",
+      "failed": "Thất bại hoặc đã hủy",
+      "completed": "Hoàn tất",
+      "tokens_one": "{{value}} token",
+      "tokens_other": "{{value}} token"
+    },
     "nav": {
+      "activity": "Hoạt động",
       "about": "Giới thiệu",
       "capabilities": "Tính năng",
       "general": "Chung",
@@ -938,6 +958,7 @@
       "workspace": "Thư mục làm việc"
     },
     "quotas": {
+      "noProviders": "Không có nhà cung cấp nào được kết nối.",
       "title": "Hạn mức nhà cung cấp",
       "refresh": "Làm mới",
       "accountWide": "Giá trị có thể áp dụng cho tài khoản, không gian làm việc hoặc khóa API và được chia sẻ với ứng dụng khác.",

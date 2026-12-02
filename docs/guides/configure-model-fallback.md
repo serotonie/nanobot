@@ -88,12 +88,21 @@ specify a different list; the WebUI call order changes only the global chain.
   Custom OpenAI-compatible endpoints do not imply a standard quota API.
   When a custom connection's base URL exactly matches a supported official
   endpoint, the corresponding adapter uses that connection's key; otherwise
-  its quota is unavailable. Credentials are not sent to an official endpoint
+  its quota is unavailable. Removed custom connections and those without a
+  configured base URL are excluded; a configured endpoint without a key remains
+  visible as unavailable. Credentials are not sent to an official endpoint
   when an unrelated base is configured.
   The quota panel refreshes every minute while the page is visible; the
   existing token-usage overview remains separate from provider-reported data.
   Lookups that do not finish within 15 seconds are reported as errors rather
   than blocking the whole panel. They can be retried on the next refresh.
+- **Settings → Activity** shows configured providers and actual in-progress
+  calls through authenticated live WebSocket events. Reconnecting reloads the
+  current state. Completed attempts,
+  including fallback attempts, are read from the local usage history; the
+  50 most recent by start time are shown. Only metadata and token usage are displayed, not
+  conversation content or estimated costs. In-progress calls belong to the
+  current gateway process and disappear when it restarts.
 
 ## Signal quota alerts
 

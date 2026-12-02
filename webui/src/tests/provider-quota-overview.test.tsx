@@ -4,6 +4,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ProviderQuotaOverview } from "@/components/settings/ProviderQuotaOverview";
 import { fetchProviderQuotas, updateQuotaAlerts } from "@/lib/api";
 
+const configuredProviders = [
+  "openai_codex", "gemini", "orcarouter", "github_copilot", "openrouter", "deepseek", "novita",
+].map(name => ({ name, label: name, configured: true }));
+
+function TestProviderQuotaOverview({ timeZone }: { timeZone?: string }) {
+  return <ProviderQuotaOverview timeZone={timeZone} configuredProviders={configuredProviders} />;
+}
+
 vi.mock("@/providers/ClientProvider", () => {
   const getToken = () => "token";
   return { useClient: () => ({ getToken, client: "client" }) };
@@ -22,10 +30,10 @@ describe("provider quota overview", () => {
         { provider: "github_copilot", status: "not_connected", windows: [] },
       ],
     });
-    render(<ProviderQuotaOverview timeZone="Europe/Zurich" />);
+    render(<TestProviderQuotaOverview timeZone="Europe/Zurich" />);
     expect(await screen.findByText(/70% remaining/)).toBeTruthy();
     expect(screen.getByText("Quota unavailable")).toBeTruthy();
-    expect(screen.getByText("Not connected")).toBeTruthy();
+    expect(screen.queryByText("GitHub Copilot")).toBeNull();
     expect(screen.getByText("Workspace wallet: $12.40")).toBeTruthy();
     expect(screen.getByText("Available for tools: $4.50")).toBeTruthy();
     expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "70");
@@ -42,7 +50,7 @@ describe("provider quota overview", () => {
         { provider: "orcarouter", status: "ok", windows: [], balance: { wallet_usd: 2, tools_spendable_usd: 1 } },
       ],
     });
-    render(<ProviderQuotaOverview />);
+    render(<TestProviderQuotaOverview />);
     const bar = await screen.findByRole("progressbar");
     expect(bar).toHaveAttribute("aria-valuenow", "10");
     expect(bar.firstElementChild).toHaveClass("bg-red-500");
@@ -51,10 +59,24 @@ describe("provider quota overview", () => {
 
   it("surfaces refresh failures", async () => {
     vi.mocked(fetchProviderQuotas).mockResolvedValueOnce({ providers: [] }).mockRejectedValueOnce(new Error("offline"));
-    render(<ProviderQuotaOverview />);
+    render(<TestProviderQuotaOverview />);
     await waitFor(() => expect(fetchProviderQuotas).toHaveBeenCalledTimes(1));
     fireEvent.click(await screen.findByRole("button", { name: "Refresh" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Unable to load quotas");
+  });
+
+  it("hides unconfigured providers while keeping configured unavailable ones", async () => {
+    vi.mocked(fetchProviderQuotas).mockResolvedValue({ providers: [
+      { provider: "gemini", status: "unavailable", windows: [] },
+      { provider: "openrouter", status: "unavailable", windows: [] },
+    ] });
+    render(<ProviderQuotaOverview configuredProviders={[
+      { name: "gemini", label: "Gemini", configured: false },
+      { name: "openrouter", label: "OpenRouter", configured: true },
+    ]} />);
+    expect(await screen.findByText("openrouter")).toBeTruthy();
+    expect(screen.queryByText("Gemini")).toBeNull();
+    expect(screen.getByText("Quota unavailable")).toBeTruthy();
   });
 
   it("distinguishes key budgets, free requests, and account balances", async () => {
@@ -69,7 +91,7 @@ describe("provider quota overview", () => {
         { currency: "USD", amount: 80, kind: "cash" },
       ] },
     ] });
-    render(<ProviderQuotaOverview />);
+    render(<TestProviderQuotaOverview />);
     expect(await screen.findByText(/API key budget.*\$3\.00.*\$20\.00/)).toBeTruthy();
     expect(screen.getByText(/Free model requests.*Daily.*10 \/ 50/)).toBeTruthy();
     expect(screen.getByText("Account balance: $1.25")).toBeTruthy();
@@ -81,7 +103,7 @@ describe("provider quota overview", () => {
     const alerts = { enabled: false, signal_recipient: "", threshold_percent: 20, interval_s: 300 };
     vi.mocked(fetchProviderQuotas).mockResolvedValue({ providers: [], alerts });
     vi.mocked(updateQuotaAlerts).mockRejectedValueOnce(new Error("offline"));
-    render(<ProviderQuotaOverview />);
+    render(<TestProviderQuotaOverview />);
     fireEvent.change(await screen.findByLabelText("Signal recipient or group ID"), { target: { value: "+123" } });
     fireEvent.click(screen.getByLabelText("Enable Signal alerts"));
     fireEvent.click(screen.getByRole("button", { name: "Save alert settings" }));
@@ -94,7 +116,7 @@ describe("provider quota overview", () => {
   it("keeps unsaved alert edits when quotas are refreshed", async () => {
     const alerts = { enabled: false, signal_recipient: "", threshold_percent: 20, interval_s: 300 };
     vi.mocked(fetchProviderQuotas).mockResolvedValue({ providers: [], alerts });
-    render(<ProviderQuotaOverview />);
+    render(<TestProviderQuotaOverview />);
     const recipient = await screen.findByLabelText("Signal recipient or group ID");
     fireEvent.change(recipient, { target: { value: "+123" } });
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
@@ -107,7 +129,7 @@ describe("provider quota overview", () => {
     vi.mocked(fetchProviderQuotas).mockResolvedValue({ providers: [], alerts });
     let finish!: (value: { alerts: typeof alerts }) => void;
     vi.mocked(updateQuotaAlerts).mockReturnValue(new Promise(resolve => { finish = resolve; }));
-    render(<ProviderQuotaOverview />);
+    render(<TestProviderQuotaOverview />);
     const recipient = await screen.findByLabelText("Signal recipient or group ID");
     fireEvent.change(recipient, { target: { value: "+123" } });
     fireEvent.click(screen.getByRole("button", { name: "Save alert settings" }));
@@ -123,7 +145,7 @@ describe("provider quota overview", () => {
     vi.mocked(fetchProviderQuotas).mockResolvedValueOnce({ providers: [], alerts })
       .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
     vi.mocked(updateQuotaAlerts).mockResolvedValue({ alerts: { ...alerts, signal_recipient: "+123" } });
-    render(<ProviderQuotaOverview />);
+    render(<TestProviderQuotaOverview />);
     const recipient = await screen.findByLabelText("Signal recipient or group ID");
     fireEvent.change(recipient, { target: { value: "+123" } });
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
@@ -138,7 +160,7 @@ describe("provider quota overview", () => {
     const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
     try {
       vi.mocked(fetchProviderQuotas).mockResolvedValue({ providers: [] });
-      render(<ProviderQuotaOverview />);
+      render(<TestProviderQuotaOverview />);
       await act(async () => {});
       expect(fetchProviderQuotas).toHaveBeenCalledTimes(1);
       await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });

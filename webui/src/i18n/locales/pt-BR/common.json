@@ -619,7 +619,27 @@
       "title": "Configurações",
       "ariaLabel": "Seções de configurações"
     },
+    "activity": {
+      "title": "Atividade dos provedores",
+      "description": "Chamadas ao vivo e uso recente, sem conteúdo das conversas.",
+      "map": "Mapa de provedores",
+      "disconnected": "Conexão perdida; tentando novamente…",
+      "live": "Ao vivo",
+      "loading": "Carregando atividade…",
+      "noProviders": "Nenhum provedor configurado.",
+      "activeCount_one": "{{count}} ativa",
+      "activeCount_other": "{{count}} ativas",
+      "calls": "Chamadas",
+      "retention": "Chamadas em andamento e as 50 mais recentes por horário de início. A reconexão restaura o estado atual.",
+      "noCalls": "Nenhuma chamada registrada ainda.",
+      "inProgress": "Em andamento",
+      "failed": "Falhou ou foi cancelada",
+      "completed": "Concluída",
+      "tokens_one": "{{value}} token",
+      "tokens_other": "{{value}} tokens"
+    },
     "nav": {
+      "activity": "Atividade",
       "about": "Sobre",
       "capabilities": "Recursos",
       "general": "Geral",
@@ -1149,6 +1169,7 @@
       "workspace": "Diretório de trabalho"
     },
     "quotas": {
+      "noProviders": "Nenhum provedor conectado.",
       "title": "Cotas dos provedores",
       "refresh": "Atualizar",
       "accountWide": "Os valores podem se aplicar a uma conta, espaço de trabalho ou chave API e ser compartilhados com outros aplicativos.",

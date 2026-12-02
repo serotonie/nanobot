@@ -5,8 +5,12 @@ import { Button } from "@/components/ui/button";
 import { usePageVisibility } from "@/hooks/usePageVisibility";
 import { fetchProviderQuotas, updateQuotaAlerts, type ProviderQuota, type ProviderQuotaWindow, type QuotaAlertSettings } from "@/lib/api";
 import { useClient } from "@/providers/ClientProvider";
+import type { SettingsPayload } from "@/lib/types";
 
-export function ProviderQuotaOverview({ timeZone }: { timeZone?: string }) {
+export function ProviderQuotaOverview({ timeZone, configuredProviders }: {
+  timeZone?: string;
+  configuredProviders: SettingsPayload["providers"];
+}) {
   const { t, i18n } = useTranslation();
   const { getToken, client } = useClient();
   const pageVisible = usePageVisibility();
@@ -84,6 +88,9 @@ export function ProviderQuotaOverview({ timeZone }: { timeZone?: string }) {
     return [kind, period, remaining, reset && t("settings.quotas.reset", { date: reset, defaultValue: "Resets {{date}}" })].filter(Boolean).join(" · ");
   }
   const usd = new Intl.NumberFormat(i18n.language, { style: "currency", currency: "USD", maximumFractionDigits: 6 });
+  const visibleProviders = providers?.filter(provider => provider.status !== "not_connected" && configuredProviders.some(
+    configured => configured.name === provider.provider && configured.configured,
+  ));
   function changeAlerts(changes: Partial<QuotaAlertSettings>) {
     alertDirty.current = true;
     alertRevision.current += 1;
@@ -121,8 +128,11 @@ export function ProviderQuotaOverview({ timeZone }: { timeZone?: string }) {
       </p>
       {error && <p role="alert" className="mt-2 text-sm">{t("settings.quotas.error", { defaultValue: "Unable to load quotas." })}</p>}
       {loading && <p role="status" className="mt-2 text-sm">{t("settings.quotas.loading", { defaultValue: "Loading quotas…" })}</p>}
-      {providers && <div className="mt-4 grid gap-3 sm:grid-cols-2">
-        {providers.map(provider => <article key={provider.provider} className="rounded-control border border-border p-4 text-sm">
+      {visibleProviders?.length === 0 && <p className="mt-4 text-sm text-muted-foreground">
+        {t("settings.quotas.noProviders", { defaultValue: "No connected providers." })}
+      </p>}
+      {visibleProviders && <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        {visibleProviders.map(provider => <article key={provider.provider} className="rounded-control border border-border p-4 text-sm">
           <h3 className="font-medium">{provider.label ?? labels[provider.provider] ?? provider.provider}</h3>
           <div className="mt-3 space-y-3">
             {provider.status === "ok" ? <>

@@ -619,7 +619,27 @@
       "title": "Pengaturan",
       "ariaLabel": "Bagian pengaturan"
     },
+    "activity": {
+      "title": "Aktivitas penyedia",
+      "description": "Panggilan langsung dan penggunaan terbaru, tanpa isi percakapan.",
+      "map": "Peta penyedia",
+      "disconnected": "Koneksi terputus; mencoba lagi…",
+      "live": "Langsung",
+      "loading": "Memuat aktivitas…",
+      "noProviders": "Tidak ada penyedia yang dikonfigurasi.",
+      "activeCount_one": "{{count}} aktif",
+      "activeCount_other": "{{count}} aktif",
+      "calls": "Panggilan",
+      "retention": "Panggilan berjalan dan 50 panggilan terbaru berdasarkan waktu mulai. Sambungan ulang memulihkan keadaan terbaru.",
+      "noCalls": "Belum ada panggilan tercatat.",
+      "inProgress": "Berlangsung",
+      "failed": "Gagal atau dibatalkan",
+      "completed": "Selesai",
+      "tokens_one": "{{value}} token",
+      "tokens_other": "{{value}} token"
+    },
     "nav": {
+      "activity": "Aktivitas",
       "about": "Tentang",
       "capabilities": "Fitur",
       "general": "Umum",
@@ -938,6 +958,7 @@
       "workspace": "Direktori kerja"
     },
     "quotas": {
+      "noProviders": "Tidak ada penyedia yang terhubung.",
       "title": "Kuota penyedia",
       "refresh": "Muat ulang",
       "accountWide": "Nilai dapat berlaku untuk akun, ruang kerja, atau kunci API dan digunakan bersama aplikasi lain.",

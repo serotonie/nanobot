@@ -619,7 +619,27 @@
       "title": "設定",
       "ariaLabel": "設定セクション"
     },
+    "activity": {
+      "title": "プロバイダーのアクティビティ",
+      "description": "会話内容を含まないリアルタイムの呼び出しと最近の使用状況。",
+      "map": "プロバイダーマップ",
+      "disconnected": "接続が切れました。再試行中…",
+      "live": "ライブ",
+      "loading": "アクティビティを読み込み中…",
+      "noProviders": "設定済みのプロバイダーはありません。",
+      "activeCount_one": "{{count}} 件実行中",
+      "activeCount_other": "{{count}} 件実行中",
+      "calls": "呼び出し",
+      "retention": "実行中の呼び出しと開始時刻順の直近50件を表示します。再接続時に最新の状態を復元します。",
+      "noCalls": "呼び出しはまだ記録されていません。",
+      "inProgress": "実行中",
+      "failed": "失敗またはキャンセル",
+      "completed": "完了",
+      "tokens_one": "{{value}} トークン",
+      "tokens_other": "{{value}} トークン"
+    },
     "nav": {
+      "activity": "アクティビティ",
       "about": "nanobot について",
       "capabilities": "機能",
       "general": "一般",
@@ -938,6 +958,7 @@
       "workspace": "作業ディレクトリ"
     },
     "quotas": {
+      "noProviders": "接続済みのプロバイダーはありません。",
       "title": "プロバイダーのクォータ",
       "refresh": "更新",
       "accountWide": "値はアカウント、ワークスペース、またはAPIキーに適用され、他のアプリと共有される場合があります。",

@@ -920,6 +920,27 @@ export async function fetchSettingsUsage(
   return await response.json() as NonNullable<SettingsPayload["usage"]>;
 }
 
+export interface ProviderQuotaWindow {
+  period_seconds?: number;
+  period?: string;
+  remaining_percent?: number;
+  remaining?: number | null;
+  total?: number | null;
+  unlimited?: boolean;
+  reset_at?: number | null;
+  reset_date?: string | null;
+}
+
+export interface ProviderQuota {
+  provider: string;
+  status: "ok" | "not_connected" | "unavailable" | "error";
+  windows: ProviderQuotaWindow[];
+}
+
+export function fetchProviderQuotas(token: string): Promise<{ providers: ProviderQuota[] }> {
+  return request("/api/settings/quotas", token, { cache: "no-store" }, API_READ_TIMEOUT_MS);
+}
+
 export type UpdateChannel = "stable" | "preview";
 export interface ReleaseStatus {
   channel: UpdateChannel;

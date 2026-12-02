@@ -165,6 +165,7 @@ class ModelPresetConfig(RequestOverrides):
     reasoning_effort: str | None = None
     codex_fast_mode: StrictBool | Literal["ultrafast"] | None = None
     api: ModelAPIConfig | None = None
+    fallback_models: list[FallbackCandidate] | None = None
 
     def to_generation_settings(self) -> GenerationSettings:
         return GenerationSettings(
@@ -562,6 +563,10 @@ class Config(BaseSettings):
         for fallback in self.agents.defaults.fallback_models:
             if isinstance(fallback, str) and fallback not in self.model_presets:
                 raise ValueError(f"fallback_models entry {fallback!r} not found in model_presets")
+        for preset in self.model_presets.values():
+            for fallback in preset.fallback_models or []:
+                if isinstance(fallback, str) and fallback not in self.model_presets:
+                    raise ValueError(f"fallback_models entry {fallback!r} not found in model_presets")
         return self
 
     def resolve_default_preset(self) -> ModelPresetConfig:

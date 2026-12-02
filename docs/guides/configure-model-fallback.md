@@ -56,6 +56,10 @@ Merge this shape into `~/.nanobot/config.json` and replace provider/model names 
 
 String entries in `fallbackModels` are preset names, not raw model IDs. Replace the placeholder model IDs with currently supported model IDs from your provider. The [Provider Cookbook](../provider-cookbook.md) has concrete recipes for common providers.
 
+To disable fallback for a specific preset, set `"fallbackModels": []` inside
+that preset. Omit the field to inherit the global chain. A preset can also
+specify a different list; the WebUI call order changes only the global chain.
+
 </details>
 
 ## Production notes
@@ -71,6 +75,9 @@ String entries in `fallbackModels` are preset names, not raw model IDs. Replace 
 - Different providers may have different data handling policies.
 - Do not put provider keys directly in shared config files.
 - Confirm fallback models can safely receive the same prompts and files.
+- The provider quota table in Settings shows account-wide Codex and Copilot
+  limits when exposed by their APIs. Gemini and OrcaRouter quotas are marked
+  unavailable; Nanobot does not infer a remaining balance from token usage.
 
 ## Troubleshooting
 

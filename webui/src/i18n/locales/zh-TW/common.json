@@ -937,6 +937,26 @@
       "voiceInput": "語音轉寫",
       "workspace": "工作目錄"
     },
+    "quotas": {
+      "title": "供應商配額",
+      "refresh": "重新整理",
+      "accountWide": "帳戶配額與其他應用程式共用。",
+      "loading": "正在載入配額…",
+      "error": "無法載入配額。",
+      "provider": "供應商",
+      "quota": "配額",
+      "not_connected": "未連線",
+      "unavailable": "配額無法使用",
+      "monthly": "每月",
+      "days_one": "{{count}} 天",
+      "days_other": "{{count}} 天",
+      "hours_one": "{{count}} 小時",
+      "hours_other": "{{count}} 小時",
+      "unlimited": "無限制",
+      "percentRemaining": "剩餘 {{value}}%",
+      "remaining": "剩餘 {{remaining}} / {{total}}",
+      "reset": "重設時間：{{date}}"
+    },
     "usage": {
       "shortTitle": "Token 用量",
       "viewDetails": "查看詳情",

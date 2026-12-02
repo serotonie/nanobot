@@ -395,6 +395,38 @@ def test_model_call_order_accepts_json_request_and_legacy_alias() -> None:
     assert config.agents.defaults.fallback_models == ["alpha"]
 
 
+def test_renaming_and_deleting_model_updates_preset_fallback_references() -> None:
+    from nanobot.webui.settings_models import (
+        _rename_model_configuration,
+        delete_model_configuration,
+    )
+
+    config = Config.model_validate({
+        "modelPresets": {
+            "chat": {"model": "chat", "fallbackModels": ["backup"]},
+            "backup": {"model": "backup"},
+        },
+    })
+    _rename_model_configuration(config, "backup", "renamed")
+    assert config.model_presets["chat"].fallback_models == ["renamed"]
+    delete_model_configuration(config, {"name": ["renamed"]})
+    assert config.model_presets["chat"].fallback_models == []
+    Config.model_validate(config.model_dump())
+
+
+def test_image_fallback_status_respects_preset_override() -> None:
+    config = Config.model_validate({
+        "agents": {"defaults": {"modelPreset": "chat", "fallbackModels": ["vision"]}},
+        "modelPresets": {
+            "chat": {"model": "chat", "supportsImages": False, "fallbackModels": []},
+            "vision": {"model": "vision", "supportsImages": True},
+        },
+    })
+    assert model_settings_payload(config, oauth_status=_oauth_status)["image_fallback_configured"] is False
+    config.model_presets["chat"].fallback_models = None
+    assert model_settings_payload(config, oauth_status=_oauth_status)["image_fallback_configured"] is True
+
+
 def test_structured_api_declarations_can_be_set_and_cleared() -> None:
     config = Config()
     config.providers.openai.api_key = "fixture"

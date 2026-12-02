@@ -218,6 +218,42 @@ def test_fallback_model_preset_ref_must_exist() -> None:
         })
 
 
+def test_preset_fallbacks_override_or_inherit_global_chain() -> None:
+    from nanobot.config.schema import Config
+    from nanobot.providers.factory import build_provider_snapshot, provider_signature
+
+    config = Config.model_validate({
+        "agents": {"defaults": {"modelPreset": "chat", "fallbackModels": ["backup"]}},
+        "modelPresets": {
+            "chat": {"model": "primary", "provider": "openai"},
+            "dream": {"model": "dream", "provider": "openai", "fallbackModels": []},
+            "other": {"model": "other", "provider": "openai", "fallbackModels": [
+                {"model": "specific", "provider": "openai", "contextWindowTokens": 32000},
+            ]},
+            "backup": {"model": "backup", "provider": "openai", "contextWindowTokens": 64000},
+        },
+        "providers": {"openai": {"apiKey": "fixture"}},
+    })
+    with patch("nanobot.providers.openai_compat_provider.AsyncOpenAI"):
+        chat = build_provider_snapshot(config, preset_name="chat")
+        dream = build_provider_snapshot(config, preset_name="dream")
+        other = build_provider_snapshot(config, preset_name="other")
+    assert isinstance(chat.provider, FallbackProvider)
+    assert chat.context_window_tokens == 64000
+    assert not isinstance(dream.provider, FallbackProvider)
+    assert dream.context_window_tokens == 200000
+    assert isinstance(other.provider, FallbackProvider)
+    assert other.provider._fallback_presets[0].model == "specific"
+    assert other.context_window_tokens == 32000
+    signature = provider_signature(config, preset_name="dream")
+    config.agents.defaults.fallback_models = []
+    assert provider_signature(config, preset_name="dream") == signature
+    with pytest.raises(ValueError, match="fallback_models.*not found"):
+        Config.model_validate({"modelPresets": {
+            "dream": {"model": "dream", "fallbackModels": ["missing"]},
+        }})
+
+
 def test_provider_signature_tracks_fallback_presets_and_provider_config() -> None:
     from nanobot.config.schema import Config
     from nanobot.providers.factory import provider_signature

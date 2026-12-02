@@ -937,6 +937,26 @@
       "voiceInput": "음성 텍스트 변환",
       "workspace": "작업 디렉터리"
     },
+    "quotas": {
+      "title": "제공업체 할당량",
+      "refresh": "새로고침",
+      "accountWide": "계정 할당량은 다른 앱과 공유됩니다.",
+      "loading": "할당량을 불러오는 중…",
+      "error": "할당량을 불러올 수 없습니다.",
+      "provider": "제공업체",
+      "quota": "할당량",
+      "not_connected": "연결되지 않음",
+      "unavailable": "할당량을 사용할 수 없음",
+      "monthly": "월간",
+      "days_one": "{{count}}일",
+      "days_other": "{{count}}일",
+      "hours_one": "{{count}}시간",
+      "hours_other": "{{count}}시간",
+      "unlimited": "무제한",
+      "percentRemaining": "{{value}}% 남음",
+      "remaining": "{{remaining}} / {{total}} 남음",
+      "reset": "초기화: {{date}}"
+    },
     "usage": {
       "shortTitle": "토큰 사용량",
       "viewDetails": "자세히 보기",

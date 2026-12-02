@@ -803,6 +803,12 @@ def _rename_model_configuration(config: Config, old_name: str, new_name: str) ->
         new_name if fallback == old_name else fallback
         for fallback in defaults.fallback_models
     ]
+    for preset in config.model_presets.values():
+        if preset.fallback_models is not None:
+            preset.fallback_models = [
+                new_name if fallback == old_name else fallback
+                for fallback in preset.fallback_models
+            ]
     if defaults.dream.model_override == old_name:
         defaults.dream.model_override = new_name
     return True
@@ -1151,7 +1157,11 @@ def model_settings_payload(
         "model_call_order_editable": model_call_order_editable,
         "image_fallback_configured": any(
             (config.model_presets[fallback] if isinstance(fallback, str) else fallback).supports_images
-            for fallback in defaults.fallback_models
+            for fallback in (
+                effective_preset.fallback_models
+                if effective_preset.fallback_models is not None
+                else defaults.fallback_models
+            )
         ),
         "model_configuration_migratable": _legacy_model_configuration_migratable(
             config,
@@ -1614,6 +1624,11 @@ def delete_model_configuration(config: Config, query: QueryParams) -> None:
             status=409,
         )
     defaults.fallback_models = [fallback for fallback in defaults.fallback_models if fallback != name]
+    for preset in config.model_presets.values():
+        if preset.fallback_models is not None:
+            preset.fallback_models = [
+                fallback for fallback in preset.fallback_models if fallback != name
+            ]
     del config.model_presets[name]
 
 

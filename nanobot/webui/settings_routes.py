@@ -40,6 +40,7 @@ from nanobot.webui.nanobot_features_api import (
     nanobot_features_action,
     nanobot_features_payload,
 )
+from nanobot.webui.provider_quotas import provider_quotas
 from nanobot.webui.settings_api import (
     complete_oauth_provider,
     create_model_configuration,
@@ -236,7 +237,7 @@ class WebUISettingsRouter:
             return self._error_response(405, "WebUI mutations require an authenticated WebSocket")
         if path == MCP_OAUTH_CALLBACK_PATH:
             return self._handle_mcp_oauth_callback(request)
-        if path not in {"/api/settings", "/api/settings/usage", "/api/settings/mcp-oauth/status"} and path not in _SETTINGS_ROUTES:
+        if path not in {"/api/settings", "/api/settings/usage", "/api/settings/quotas", "/api/settings/mcp-oauth/status"} and path not in _SETTINGS_ROUTES:
             return None
         if not self._authorized(request):
             return self._unauthorized()
@@ -246,6 +247,9 @@ class WebUISettingsRouter:
             return await asyncio.to_thread(self._handle_settings)
         if path == "/api/settings/usage":
             return await asyncio.to_thread(self._handle_settings_usage, request)
+        if path == "/api/settings/quotas":
+            payload = await asyncio.to_thread(self._handle_provider_quotas)
+            return http_json_response(payload, extra_headers=[("Cache-Control", "no-store")])
 
         route = _SETTINGS_ROUTES[path]
         domain_request = SettingsRequest(
@@ -437,6 +441,9 @@ class WebUISettingsRouter:
             accept_encoding=request.headers.get("Accept-Encoding", ""),
             extra_headers=headers,
         )
+
+    def _handle_provider_quotas(self) -> dict[str, Any]:
+        return provider_quotas(self.settings.config.load())
 
     def _model_operations(self) -> model_domain.ModelSettingsOperations:
         return model_domain.ModelSettingsOperations(

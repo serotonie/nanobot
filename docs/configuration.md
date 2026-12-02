@@ -1608,7 +1608,11 @@ Inline fallback object:
 
 </details>
 
-Use inline objects only when a fallback is not worth naming as a reusable preset. `fallbackModels` belongs under `agents.defaults`, not inside individual `modelPresets` entries.
+Use inline objects only when a fallback is not worth naming as a reusable preset.
+`agents.defaults.fallbackModels` is inherited by model presets unless a preset
+defines its own `fallbackModels`. A preset's explicit empty list disables
+fallback for that preset, for example `"dream": {"model": "...", "fallbackModels": []}`.
+The WebUI call order edits the global chain, not individual preset overrides.
 
 Failover normally runs when the primary provider returns a fallbackable model/provider error before any answer text has been streamed. Stream-stall timeouts are the recovery exception: if the provider already emitted partial answer text and then stalls, nanobot closes the current stream segment and retries/fails over in a new segment. Typical fallback cases include timeouts, connection errors, 5xx server errors, 429 rate limits, overloads, authentication/permission failures such as invalid or expired credentials, and quota/balance exhaustion. It does not run for malformed requests, content filtering/refusals, or context-length/message-format errors.
 

@@ -1,13 +1,14 @@
-import type { Dispatch, SetStateAction } from "react";
+import type { Dispatch, ReactNode, SetStateAction } from "react";
 import { useTranslation } from "react-i18next";
 import { SettingsGroup, SettingsRow, SettingsSectionTitle } from "@/components/settings/shared/SettingsControls";
 import { ToggleButton } from "@/components/ui/toggle-button";
 import type { LocalPreferences } from "@/lib/local-preferences";
 import { BrowserNotificationSettings } from "./BrowserNotificationSettings";
 
-export function NotificationSettings({ localPrefs, onChangeLocalPrefs }: {
+export function NotificationSettings({ localPrefs, onChangeLocalPrefs, quotaAlerts }: {
   localPrefs: LocalPreferences;
   onChangeLocalPrefs: Dispatch<SetStateAction<LocalPreferences>>;
+  quotaAlerts?: ReactNode;
 }) {
   const { t } = useTranslation();
   return (
@@ -30,6 +31,7 @@ export function NotificationSettings({ localPrefs, onChangeLocalPrefs }: {
           {t("settings.notifications.pageRequired")}
         </p>
       </section>
+      {quotaAlerts}
     </div>
   );
 }

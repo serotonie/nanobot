@@ -8,8 +8,8 @@ const configuredProviders = [
   "openai_codex", "gemini", "orcarouter", "github_copilot", "openrouter", "deepseek", "novita",
 ].map(name => ({ name, label: name, configured: true }));
 
-function TestProviderQuotaOverview({ timeZone }: { timeZone?: string }) {
-  return <ProviderQuotaOverview timeZone={timeZone} configuredProviders={configuredProviders} />;
+function TestProviderQuotaOverview({ timeZone, view }: { timeZone?: string; view?: "quotas" | "alerts" }) {
+  return <ProviderQuotaOverview timeZone={timeZone} configuredProviders={configuredProviders} view={view} />;
 }
 
 vi.mock("@/providers/ClientProvider", () => {
@@ -103,7 +103,7 @@ describe("provider quota overview", () => {
     const alerts = { enabled: false, signal_recipient: "", threshold_percent: 20, interval_s: 300 };
     vi.mocked(fetchProviderQuotas).mockResolvedValue({ providers: [], alerts });
     vi.mocked(updateQuotaAlerts).mockRejectedValueOnce(new Error("offline"));
-    render(<TestProviderQuotaOverview />);
+    render(<TestProviderQuotaOverview view="alerts" />);
     fireEvent.change(await screen.findByLabelText("Signal recipient or group ID"), { target: { value: "+123" } });
     fireEvent.click(screen.getByLabelText("Enable Signal alerts"));
     fireEvent.click(screen.getByRole("button", { name: "Save alert settings" }));
@@ -116,7 +116,7 @@ describe("provider quota overview", () => {
   it("keeps unsaved alert edits when quotas are refreshed", async () => {
     const alerts = { enabled: false, signal_recipient: "", threshold_percent: 20, interval_s: 300 };
     vi.mocked(fetchProviderQuotas).mockResolvedValue({ providers: [], alerts });
-    render(<TestProviderQuotaOverview />);
+    render(<TestProviderQuotaOverview view="alerts" />);
     const recipient = await screen.findByLabelText("Signal recipient or group ID");
     fireEvent.change(recipient, { target: { value: "+123" } });
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
@@ -129,7 +129,7 @@ describe("provider quota overview", () => {
     vi.mocked(fetchProviderQuotas).mockResolvedValue({ providers: [], alerts });
     let finish!: (value: { alerts: typeof alerts }) => void;
     vi.mocked(updateQuotaAlerts).mockReturnValue(new Promise(resolve => { finish = resolve; }));
-    render(<TestProviderQuotaOverview />);
+    render(<TestProviderQuotaOverview view="alerts" />);
     const recipient = await screen.findByLabelText("Signal recipient or group ID");
     fireEvent.change(recipient, { target: { value: "+123" } });
     fireEvent.click(screen.getByRole("button", { name: "Save alert settings" }));
@@ -145,7 +145,7 @@ describe("provider quota overview", () => {
     vi.mocked(fetchProviderQuotas).mockResolvedValueOnce({ providers: [], alerts })
       .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
     vi.mocked(updateQuotaAlerts).mockResolvedValue({ alerts: { ...alerts, signal_recipient: "+123" } });
-    render(<TestProviderQuotaOverview />);
+    render(<TestProviderQuotaOverview view="alerts" />);
     const recipient = await screen.findByLabelText("Signal recipient or group ID");
     fireEvent.change(recipient, { target: { value: "+123" } });
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));

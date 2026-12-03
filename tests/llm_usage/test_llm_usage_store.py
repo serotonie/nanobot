@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -71,6 +72,81 @@ def test_store_keeps_only_content_free_call_metadata(tmp_path: Path) -> None:
         mode = connection.execute("PRAGMA journal_mode").fetchone()[0]
     assert version == SCHEMA_VERSION
     assert str(mode).lower() == "wal"
+
+
+def test_migration_preserves_existing_calls(tmp_path: Path) -> None:
+    path = tmp_path / "usage.sqlite3"
+    with sqlite3.connect(path) as connection:
+        connection.executescript("""
+            CREATE TABLE llm_calls (
+                id INTEGER PRIMARY KEY, started_at_ms INTEGER NOT NULL, duration_ms INTEGER NOT NULL,
+                provider TEXT NOT NULL, model TEXT NOT NULL, source TEXT NOT NULL, stream INTEGER NOT NULL,
+                finish_reason TEXT NOT NULL, input_tokens INTEGER, output_tokens INTEGER, total_tokens INTEGER,
+                cache_read_tokens INTEGER, cache_write_tokens INTEGER, reported_tokens INTEGER,
+                estimated_tokens INTEGER, generation_ms INTEGER, measured_output_tokens INTEGER,
+                ttft_ms INTEGER, timed_requests INTEGER, error_status_code INTEGER, error_kind TEXT
+            );
+            INSERT INTO llm_calls (
+                started_at_ms, duration_ms, provider, model, source, stream, finish_reason, total_tokens
+            ) VALUES (1780444800000, 100, 'openai', 'gpt-5', 'user', 0, 'stop', 5);
+            PRAGMA user_version = 1;
+        """)
+    first = LLMUsageStore(path)
+    second = LLMUsageStore(path)
+    row = first.call_history()["calls"][0]
+    assert row["total_tokens"] == 5
+    assert row["fallback_chain_id"] is None
+    assert second.call_history()["total"] == 1
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+    first.close()
+    second.close()
+
+
+def test_existing_newer_schema_version_is_not_downgraded(tmp_path: Path) -> None:
+    path = tmp_path / "usage.sqlite3"
+    with sqlite3.connect(path) as connection:
+        connection.execute("PRAGMA user_version = 3")
+    store = LLMUsageStore(path)
+    store.count()
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 3
+    store.close()
+
+
+def test_call_history_filters_paginates_and_aggregates_all_matches(tmp_path: Path) -> None:
+    store = LLMUsageStore(tmp_path / "usage.sqlite3")
+    store.record_many([
+        _call("2026-06-03T00:00:00+00:00", usage=LLMUsage.reported(input_tokens=10, output_tokens=5)),
+        _call("2026-06-03T01:00:00+00:00", finish_reason="error"),
+        _call("2026-06-03T02:00:00+00:00", provider="other"),
+    ])
+    result = store.call_history(provider="openai", page_size=1)
+    assert result["total"] == 2
+    assert result["total_tokens"] == 15
+    assert result["measured_requests"] == 1
+    assert result["calls"][0]["finish_reason"] == "error"
+    assert result["groups"][0]["requests"] == 2
+    assert result["groups"][0]["failed_requests"] == 1
+    assert result["groups"][0]["total_tokens"] == 15
+    assert store.call_history(provider="openai", page=2, page_size=1)["calls"][0]["finish_reason"] == "stop"
+    assert store.call_history(status="failed", model="gpt-5")["total"] == 1
+    assert store.call_history(start_ms=_timestamp("2026-06-03T01:00:00+00:00"))["total"] == 2
+    assert "content" not in result["calls"][0]
+    with pytest.raises(ValueError):
+        store.call_history(page=10**100)
+    with pytest.raises(ValueError):
+        store.call_history(start_ms=5, end_ms=5)
+
+
+def test_fallback_reason_does_not_persist_upstream_error_details(tmp_path: Path) -> None:
+    store = LLMUsageStore(tmp_path / "usage.sqlite3")
+    call = _call("2026-06-03T00:00:00+00:00")
+    store.record(replace(call, fallback_reason="private upstream details"))
+    store.record(replace(call, fallback_reason="circuit_open"))
+    assert [row["fallback_reason"] for row in store.call_history()["calls"]] == [
+        "circuit_open", "unknown",
+    ]
 
 
 def test_usage_payload_aggregates_cache_coverage_sources_and_failures(tmp_path: Path) -> None:

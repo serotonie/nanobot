@@ -377,6 +377,25 @@ async def test_activity_requires_auth_and_disables_cache(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
+async def test_history_requires_auth_and_validates_requests(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    from nanobot.llm_usage.store import LLMUsageStore
+
+    store = LLMUsageStore(tmp_path / "usage.sqlite3")
+    monkeypatch.setattr("nanobot.webui.settings_routes.get_llm_usage_store", lambda: store)
+    router = _router()
+    path = "/api/settings/call-history"
+    request = SimpleNamespace(path=path, headers=Headers())
+    assert (await _router(authorized=False).dispatch(None, request, path)).status_code == 401
+    response = await router.dispatch(None, request, path)
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    request = SimpleNamespace(path=path + "?page=0", headers=Headers())
+    assert (await router.dispatch(None, request, path)).status_code == 400
+
+
+@pytest.mark.asyncio
 async def test_quota_query_requires_auth_and_disables_cache(monkeypatch) -> None:
     path = "/api/settings/quotas"
     request = SimpleNamespace(path=path, headers=Headers())

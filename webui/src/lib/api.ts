@@ -961,6 +961,31 @@ export function fetchProviderActivity(token: string, signal?: AbortSignal): Prom
   return request("/api/settings/activity", token, { cache: "no-store", signal }, API_READ_TIMEOUT_MS);
 }
 
+export interface CallHistoryGroup {
+  provider: string;
+  model: string;
+  requests: number;
+  failed_requests: number;
+  duration_ms: number;
+  total_tokens: number;
+  estimated_tokens: number;
+  measured_requests: number;
+}
+
+export function fetchCallHistory(token: string, params: URLSearchParams, signal?: AbortSignal): Promise<{
+  calls: ProviderActivityCall[];
+  total: number;
+  total_tokens: number;
+  estimated_tokens: number;
+  measured_requests: number;
+  page: number;
+  page_size: number;
+  groups: CallHistoryGroup[];
+  groups_truncated: boolean;
+}> {
+  return request(`/api/settings/call-history?${params}`, token, { cache: "no-store", signal }, API_READ_TIMEOUT_MS);
+}
+
 export function updateQuotaAlerts(transport: WebUIMutationTransport, values: QuotaAlertSettings): Promise<{ alerts: QuotaAlertSettings }> {
   return mutation(transport, "settings.quota_alerts.update", { values });
 }

@@ -7,9 +7,10 @@ import { fetchProviderQuotas, updateQuotaAlerts, type ProviderQuota, type Provid
 import { useClient } from "@/providers/ClientProvider";
 import type { SettingsPayload } from "@/lib/types";
 
-export function ProviderQuotaOverview({ timeZone, configuredProviders }: {
+export function ProviderQuotaOverview({ timeZone, configuredProviders, view = "quotas" }: {
   timeZone?: string;
   configuredProviders: SettingsPayload["providers"];
+  view?: "quotas" | "alerts";
 }) {
   const { t, i18n } = useTranslation();
   const { getToken, client } = useClient();
@@ -118,20 +119,22 @@ export function ProviderQuotaOverview({ timeZone, configuredProviders }: {
   return (
     <section className="rounded-panel bg-settings-surface p-6">
       <div className="flex items-center justify-between gap-4">
-        <h2 className="font-medium">{t("settings.quotas.title", { defaultValue: "Provider quotas" })}</h2>
+        <h2 className="font-medium">{view === "quotas"
+          ? t("settings.quotas.title", { defaultValue: "Provider quotas" })
+          : t("settings.quotas.alertTitle", { defaultValue: "Signal alerts" })}</h2>
         <Button variant="outline" size="sm" onClick={refresh} disabled={loading}>
           {t("settings.quotas.refresh", { defaultValue: "Refresh" })}
         </Button>
       </div>
-      <p className="mt-2 text-sm text-muted-foreground">
+      {view === "quotas" && <p className="mt-2 text-sm text-muted-foreground">
         {t("settings.quotas.accountWide", { defaultValue: "Values may apply to an account, workspace, or API key and be shared with other apps." })}
-      </p>
+      </p>}
       {error && <p role="alert" className="mt-2 text-sm">{t("settings.quotas.error", { defaultValue: "Unable to load quotas." })}</p>}
       {loading && <p role="status" className="mt-2 text-sm">{t("settings.quotas.loading", { defaultValue: "Loading quotas…" })}</p>}
-      {visibleProviders?.length === 0 && <p className="mt-4 text-sm text-muted-foreground">
+      {view === "quotas" && visibleProviders?.length === 0 && <p className="mt-4 text-sm text-muted-foreground">
         {t("settings.quotas.noProviders", { defaultValue: "No connected providers." })}
       </p>}
-      {visibleProviders && <div className="mt-4 grid gap-3 sm:grid-cols-2">
+      {view === "quotas" && visibleProviders && <div className="mt-4 grid gap-3 sm:grid-cols-2">
         {visibleProviders.map(provider => <article key={provider.provider} className="rounded-control border border-border p-4 text-sm">
           <h3 className="font-medium">{provider.label ?? labels[provider.provider] ?? provider.provider}</h3>
           <div className="mt-3 space-y-3">
@@ -174,11 +177,10 @@ export function ProviderQuotaOverview({ timeZone, configuredProviders }: {
           </div>
         </article>)}
       </div>}
-      {alerts && <form className="mt-6 space-y-3 border-t border-border pt-4" onSubmit={event => {
+      {view === "alerts" && alerts && <form className="mt-4 space-y-3" onSubmit={event => {
         event.preventDefault();
         void saveAlerts();
       }}>
-        <h3 className="font-medium">{t("settings.quotas.alertTitle", { defaultValue: "Signal alerts" })}</h3>
         <p className="text-sm text-muted-foreground">{t("settings.quotas.alertHelp", { defaultValue: "Checked in the background. An alert is sent once when a measurable quota falls below the threshold." })}</p>
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={alerts.enabled} onChange={event => changeAlerts({ enabled: event.target.checked })} />

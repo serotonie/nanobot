@@ -2700,9 +2700,11 @@ Set `agents.defaults.toolHintMaxLength` to control the truncation threshold:
 The gateway can expose a separate model-only endpoint for Nextcloud meal
 planning. It is disabled unless `NANOBOT_MEAL_PLAN_API=1`. When enabled, set
 `NANOBOT_MEAL_PLAN_PRESET`, `NANOBOT_MEAL_PLAN_HOST`, `NANOBOT_MEAL_PLAN_PORT`,
-`NANOBOT_MEAL_PLAN_TOKEN_FILE`, `NANOBOT_MEAL_PLAN_CERT_FILE`, and
-`NANOBOT_MEAL_PLAN_KEY_FILE`. The token file must contain a dedicated bearer
-token; the certificate and key enable TLS. Restrict network access to the
+and `NANOBOT_MEAL_PLAN_TOKEN_FILE`. The token file must contain a dedicated
+bearer token. By default, `NANOBOT_MEAL_PLAN_CERT_FILE` and
+`NANOBOT_MEAL_PLAN_KEY_FILE` enable TLS. Set `NANOBOT_MEAL_PLAN_HTTP=1` to use
+unencrypted HTTP instead, only on a trusted network: requests, responses and
+the bearer token will be visible on that network. Restrict access to the
 intended client and protect the token and private key as secrets.
 
 The endpoint accepts `POST /chat/completions` with the selected preset's model

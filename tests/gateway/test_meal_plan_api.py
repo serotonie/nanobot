@@ -153,6 +153,56 @@ class MealPlanApiTest(unittest.IsolatedAsyncioTestCase):
                     await serve(Path("/none"), "expert", Path("/none"), Path("/none"), Path("/none"), "127.0.0.1", 1)
             build_snapshot.assert_not_called()
 
+    async def test_serves_internal_http_without_a_certificate(self):
+        config = Config(modelPresets={"expert": ModelPresetConfig(model="test-model")})
+        runner_ready = asyncio.Event()
+        runners = []
+        real_site = web.TCPSite
+
+        def capture_site(runner, *args, **kwargs):
+            self.assertIsNone(kwargs["ssl_context"])
+            site = real_site(runner, *args, **kwargs)
+            async def start():
+                await site.start()
+                runners.append(runner)
+                runner_ready.set()
+
+            return SimpleNamespace(start=start)
+
+        class ClosableProvider(Provider):
+            async def aclose(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as directory:
+            token = Path(directory) / "token"
+            token.write_text("secret", encoding="utf-8")
+            with (
+                patch("nanobot.gateway.meal_plan_api.load_config", return_value=config),
+                patch("nanobot.gateway.meal_plan_api.resolve_config_env_vars", return_value=config),
+                patch("nanobot.gateway.meal_plan_api.resolve_provider_route", return_value=SimpleNamespace(
+                    backend="openai_codex", provider_config=None,
+                )),
+                patch("nanobot.gateway.meal_plan_api.build_provider_snapshot", return_value=SimpleNamespace(
+                    provider=ClosableProvider(), model="test-model", generation=GenerationSettings(),
+                )),
+                patch("nanobot.gateway.meal_plan_api.web.TCPSite", side_effect=capture_site),
+            ):
+                task = asyncio.create_task(serve(Path("/none"), "expert", token, None, None, "127.0.0.1", 0))
+                try:
+                    await asyncio.wait_for(runner_ready.wait(), timeout=5)
+                    port = runners[0].addresses[0][1]
+                    async with ClientSession() as session:
+                        async with session.post(
+                            f"http://127.0.0.1:{port}/chat/completions",
+                            json=self.body, headers={"Authorization": "Bearer secret"},
+                        ) as response:
+                            self.assertEqual(response.status, 200)
+                            self.assertEqual((await response.json())["choices"][0]["message"]["content"], '{"dinners":[]}')
+                finally:
+                    task.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await task
+
     @unittest.skipUnless(shutil.which("openssl"), "OpenSSL is required for the TLS test")
     async def test_tls_requires_the_expected_certificate(self):
         with tempfile.TemporaryDirectory() as directory:

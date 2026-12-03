@@ -1013,12 +1013,13 @@ def _run_claimed_gateway(
 
                 async def serve_meal_plan_api() -> None:
                     await bus.admission.wait_until_open()
+                    internal_http = os.environ.get("NANOBOT_MEAL_PLAN_HTTP") == "1"
                     await serve(
                         Path(config_path),
                         os.environ["NANOBOT_MEAL_PLAN_PRESET"],
                         Path(os.environ["NANOBOT_MEAL_PLAN_TOKEN_FILE"]),
-                        Path(os.environ["NANOBOT_MEAL_PLAN_CERT_FILE"]),
-                        Path(os.environ["NANOBOT_MEAL_PLAN_KEY_FILE"]),
+                        None if internal_http else Path(os.environ["NANOBOT_MEAL_PLAN_CERT_FILE"]),
+                        None if internal_http else Path(os.environ["NANOBOT_MEAL_PLAN_KEY_FILE"]),
                         os.environ["NANOBOT_MEAL_PLAN_HOST"],
                         int(os.environ["NANOBOT_MEAL_PLAN_PORT"]),
                     )

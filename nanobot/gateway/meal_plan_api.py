@@ -105,9 +105,11 @@ def create_app(provider: LLMProvider, model: str, generation: GenerationSettings
 
 
 async def serve(
-    config_path: Path, preset_name: str, token_path: Path, cert_path: Path, key_path: Path,
+    config_path: Path, preset_name: str, token_path: Path, cert_path: Path | None, key_path: Path | None,
     host: str, port: int,
 ) -> None:
+    if (cert_path is None) != (key_path is None):
+        raise ValueError("Both TLS certificate and key are required")
     config = resolve_config_env_vars(load_config(config_path), config_path=config_path)
     preset = config.resolve_preset(preset_name).model_copy(update={"fallback_models": []})
     route = resolve_provider_route(config, preset=preset)
@@ -121,8 +123,10 @@ async def serve(
             raise RuntimeError("Model generation settings are missing")
         token = token_path.read_text(encoding="utf-8").strip()
         app = create_app(snapshot.provider, snapshot.model, snapshot.generation, token)
-        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        tls.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
+        tls = None
+        if cert_path is not None and key_path is not None:
+            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
         runner = web.AppRunner(app, access_log=None)
         try:
             await runner.setup()

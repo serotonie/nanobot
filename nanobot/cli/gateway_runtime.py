@@ -1,4 +1,5 @@
 import asyncio
+import os
 import signal
 from collections.abc import Awaitable, Callable, Coroutine, Iterable
 from contextlib import ExitStack, suppress
@@ -1007,6 +1008,22 @@ def _run_claimed_gateway(
                     _health_server(config.gateway.host, port),
                     name="nanobot-health-server",
                 ))
+            if os.environ.get("NANOBOT_MEAL_PLAN_API") == "1":
+                from nanobot.gateway.meal_plan_api import serve
+
+                async def serve_meal_plan_api() -> None:
+                    await bus.admission.wait_until_open()
+                    await serve(
+                        Path(config_path),
+                        os.environ["NANOBOT_MEAL_PLAN_PRESET"],
+                        Path(os.environ["NANOBOT_MEAL_PLAN_TOKEN_FILE"]),
+                        Path(os.environ["NANOBOT_MEAL_PLAN_CERT_FILE"]),
+                        Path(os.environ["NANOBOT_MEAL_PLAN_KEY_FILE"]),
+                        os.environ["NANOBOT_MEAL_PLAN_HOST"],
+                        int(os.environ["NANOBOT_MEAL_PLAN_PORT"]),
+                    )
+
+                tasks.append(asyncio.create_task(serve_meal_plan_api(), name="nanobot-meal-plan-api"))
             if open_browser_url:
                 tasks.append(asyncio.create_task(
                     _open_browser_when_ready(),

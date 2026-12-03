@@ -430,6 +430,7 @@ class MCPServerConfig(Base):
 
     type: Literal["stdio", "sse", "streamableHttp"] | None = None  # auto-detected if omitted
     auth: Literal["oauth"] | None = None  # Remote MCP OAuth; tokens are stored outside config
+    oauth_home_assistant_url: str = ""  # HTTPS origin used for Home Assistant browser authorization
     command: str = ""  # Stdio: command to run (e.g. "npx")
     args: list[str] = Field(default_factory=list)  # Stdio: command arguments
     env: dict[str, str] = Field(default_factory=dict)  # Stdio: extra env vars

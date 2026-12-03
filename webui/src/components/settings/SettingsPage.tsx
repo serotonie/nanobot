@@ -286,7 +286,9 @@ export function SettingsPage({
       case "about":
         return <AboutSettings settings={settings} />;
       case "notifications":
-        return <NotificationSettings localPrefs={localPrefs} onChangeLocalPrefs={setLocalPrefs} />;
+        return <NotificationSettings localPrefs={localPrefs} onChangeLocalPrefs={setLocalPrefs}
+          quotaAlerts={<ProviderQuotaOverview view="alerts" configuredProviders={settings.providers}
+            timeZone={settings.agent.timezone} />} />;
       case "models":
         return (
           <div className="settings-stack">

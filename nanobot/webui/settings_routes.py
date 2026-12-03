@@ -240,7 +240,7 @@ class WebUISettingsRouter:
             return self._error_response(405, "WebUI mutations require an authenticated WebSocket")
         if path == MCP_OAUTH_CALLBACK_PATH:
             return self._handle_mcp_oauth_callback(request)
-        if path not in {"/api/settings", "/api/settings/usage", "/api/settings/activity", "/api/settings/quotas", "/api/settings/mcp-oauth/status"} and path not in _SETTINGS_ROUTES:
+        if path not in {"/api/settings", "/api/settings/usage", "/api/settings/activity", "/api/settings/call-history", "/api/settings/quotas", "/api/settings/mcp-oauth/status"} and path not in _SETTINGS_ROUTES:
             return None
         if not self._authorized(request):
             return self._unauthorized()
@@ -250,6 +250,26 @@ class WebUISettingsRouter:
             return await asyncio.to_thread(self._handle_settings)
         if path == "/api/settings/usage":
             return await asyncio.to_thread(self._handle_settings_usage, request)
+        if path == "/api/settings/call-history":
+            query = self._parse_query(request.path)
+            try:
+                page = int(_query_first(query, "page") or "1")
+                page_size = int(_query_first(query, "page_size") or "25")
+                start = _query_first(query, "start_ms")
+                end = _query_first(query, "end_ms")
+                payload = await asyncio.to_thread(
+                    get_llm_usage_store().call_history,
+                    page=page, page_size=page_size,
+                    provider=_query_first(query, "provider") or "",
+                    model=_query_first(query, "model") or "",
+                    status=_query_first(query, "status") or "",
+                    chain_id=_query_first(query, "chain_id") or "",
+                    start_ms=int(start) if start else None,
+                    end_ms=int(end) if end else None,
+                )
+            except ValueError as exc:
+                return self._error_response(400, str(exc))
+            return http_json_response(payload, extra_headers=[("Cache-Control", "no-store")])
         if path == "/api/settings/activity":
             snapshot = activity_snapshot()
             rows = await asyncio.to_thread(get_llm_usage_store().recent_calls, limit=50)

@@ -6,6 +6,7 @@ import { fetchProviderActivity } from "@/lib/api";
 import type { ProviderActivityCall, SettingsPayload } from "@/lib/types";
 import { useClient } from "@/providers/ClientProvider";
 import { cn } from "@/lib/utils";
+import { ProviderCallHistory } from "@/components/settings/ProviderCallHistory";
 
 type Activity = { active: ProviderActivityCall[]; recent: ProviderActivityCall[] };
 
@@ -165,6 +166,7 @@ export function ProviderActivity({ providers, timeZone }: {
         {activity?.recent.map(call => <CallRow key={`recent-${call.id}`} call={call} label={labels.get(call.provider)} date={date} number={number} />)}
       </div>
     </section>
+    <ProviderCallHistory timeZone={timeZone} />
   </div>;
 }
 

@@ -128,6 +128,25 @@ class _FakeProvider(LLMProvider):
         return self.compact
 
 
+@pytest.mark.asyncio
+async def test_fallback_records_linked_attempts_without_provider_error_text() -> None:
+    primary = _FakeProvider("primary", _make_response(
+        "private error text", "error", error_status_code=429,
+    ))
+    backup = _FakeProvider("backup")
+    provider = FallbackProvider(primary, [_fallback("backup-model")], MagicMock(return_value=backup))
+    records = []
+    provider.set_llm_call_observer(records.append)
+    with patch("nanobot.providers.base.asyncio.sleep", new_callable=AsyncMock):
+        response = await provider.chat_with_retry([{"role": "user", "content": "private prompt"}])
+    assert response.finish_reason == "stop"
+    assert len(records) >= 2
+    assert len({record.fallback_chain_id for record in records}) == 1
+    assert {record.fallback_candidate for record in records} == {0, 1}
+    assert records[-1].fallback_reason == "rate_limit"
+    assert "private" not in repr(records)
+
+
 def test_fallback_models_default_empty() -> None:
     from nanobot.config.schema import AgentDefaults
 

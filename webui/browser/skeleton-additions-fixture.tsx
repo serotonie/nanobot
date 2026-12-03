@@ -73,6 +73,10 @@ export function installSkeletonPreviewApi() {
         active: [],
         recent: [],
       },
+      "/api/settings/call-history": {
+        calls: [], total: 0, total_tokens: 0, estimated_tokens: 0, measured_requests: 0,
+        page: 1, page_size: 25, groups: [], groups_truncated: false,
+      },
       "/api/webui/automations": { jobs }, "/api/settings/nanobot-features": { features: [], enabled_count: 0, requires_restart: false },
       "/api/settings/cli-apps": { apps: [], installed_count: 0 }, "/api/settings/mcp-presets": { presets: [], installed_count: 0 },
     };

@@ -9,6 +9,7 @@ for (const width of [390, 1440]) {
     const section = page.locator('[data-settings-section="activity"]');
     await expect(section.getByText("Provider map")).toBeVisible({ timeout: 15_000 });
     await expect(section.getByText("No calls recorded yet.")).toBeVisible();
+    await expect(section.getByText("0 matching calls")).toBeVisible();
     socket!.send(JSON.stringify({
       event: "provider_activity", revision: 2, recorded: false,
       active: [{ id: "fixture", started_at_ms: Date.now(), provider: "openai", model: "example-model", source: "user", stream: false }],

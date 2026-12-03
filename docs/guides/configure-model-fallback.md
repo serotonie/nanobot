@@ -103,10 +103,18 @@ specify a different list; the WebUI call order changes only the global chain.
   50 most recent by start time are shown. Only metadata and token usage are displayed, not
   conversation content or estimated costs. In-progress calls belong to the
   current gateway process and disappear when it restarts.
+- Activity also offers a filterable, paginated history and comparisons by
+  provider and model. The token total covers all calls matching the filters,
+  not just the current page; missing usage and estimated tokens are identified.
+  A fallback chain groups recorded physical attempts from
+  one execution; retries share a candidate number, and skipped candidates
+  have no attempt. Older calls cannot be correlated retroactively. History
+  stores metadata rather than prompts or responses and retains at most 400
+  days and approximately 100,000 calls.
 
 ## Signal quota alerts
 
-The quota panel can enable Signal alerts and configure the recipient or group
+**Settings → Notifications** can enable Signal quota alerts and configure the recipient or group
 ID, remaining-percentage threshold and polling interval. The Signal channel
 must already be enabled and connected. Alerts are disabled by default; the
 default threshold is 20% and the default interval is 300 seconds. A change can

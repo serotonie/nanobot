@@ -765,6 +765,9 @@ export interface ProviderActivityCall {
   total_tokens?: number | null;
   error_kind?: string | null;
   error_status_code?: number | null;
+  fallback_chain_id?: string | null;
+  fallback_candidate?: number | null;
+  fallback_reason?: string | null;
 }
 
 export interface SettingsPayload {

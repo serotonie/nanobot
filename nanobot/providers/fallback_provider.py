@@ -496,6 +496,11 @@ class FallbackProvider(LLMProvider):
         on_stream_recover: Callable[[], Awaitable[None]] | None,
         on_fallback_attempt: Callable[[], Awaitable[None]] | None,
     ) -> LLMResponse:
+        from uuid import uuid4
+
+        from nanobot.llm_usage.context import fallback_attempt
+
+        chain_id = uuid4().hex
         primary_model = kwargs.get("model") or self._primary.get_default_model()
         primary_was_attempted = False
         primary_response: LLMResponse | None = None
@@ -515,9 +520,10 @@ class FallbackProvider(LLMProvider):
             primary_error = image_error.content or primary_error
         elif self._primary_available():
             primary_was_attempted = True
-            response, primary_exception = await self._call_provider(
-                call, self._primary, {**kwargs, "messages": primary_messages}
-            )
+            with fallback_attempt(chain_id, 0, None):
+                response, primary_exception = await self._call_provider(
+                    call, self._primary, {**kwargs, "messages": primary_messages}
+                )
             if primary_exception is not None:
                 logger.warning(
                     "Primary model '{}' raised {} before responding",
@@ -661,9 +667,15 @@ class FallbackProvider(LLMProvider):
             else:
                 fallback_kwargs["reasoning_effort"] = fallback.reasoning_effort
             try:
-                fallback_response, fallback_exception = await self._call_provider(
-                    call, fallback_provider, fallback_kwargs
+                reason = (
+                    "unsupported_image" if image_error is not None and last_response is image_error
+                    else "circuit_open" if last_response is None
+                    else self.public_error_kind(last_response)
                 )
+                with fallback_attempt(chain_id, idx + 1, reason):
+                    fallback_response, fallback_exception = await self._call_provider(
+                        call, fallback_provider, fallback_kwargs
+                    )
             finally:
                 await fallback_provider.aclose()
             fallback_response.is_fallback = True

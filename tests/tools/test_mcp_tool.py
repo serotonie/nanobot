@@ -1775,9 +1775,11 @@ async def test_connect_mcp_servers_streamable_http_uses_finite_timeout(
 
 
 @pytest.mark.parametrize("transport", ["sse", "streamableHttp"])
+@pytest.mark.parametrize("home_assistant_url", ["", "https://home.example"])
 @pytest.mark.asyncio
 async def test_connect_mcp_servers_attaches_oauth_to_remote_http_client(
     transport: str,
+    home_assistant_url: str,
     fake_mcp_runtime: dict[str, object | None],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1792,8 +1794,10 @@ async def test_connect_mcp_servers_attaches_oauth_to_remote_http_client(
     def _validate(_url: str) -> tuple[bool, str]:
         return True, ""
 
-    async def _create_auth(name: str, url: str, handlers: object) -> object:
-        captured.update(name=name, url=url, handlers=handlers)
+    async def _create_auth(
+        name: str, url: str, handlers: object, *, home_assistant_url: str = "",
+    ) -> object:
+        captured.update(name=name, url=url, handlers=handlers, home_assistant_url=home_assistant_url)
         return oauth_auth
 
     oauth_mod = ModuleType("nanobot.agent.tools.mcp_oauth")
@@ -1838,7 +1842,9 @@ async def test_connect_mcp_servers_attaches_oauth_to_remote_http_client(
     url = "https://mcp.example.com/sse" if transport == "sse" else "https://mcp.example.com/mcp"
     registry = ToolRegistry()
     stacks = await connect_mcp_servers(
-        {"remote": MCPServerConfig(type=transport, url=url, auth="oauth")},
+        {"remote": MCPServerConfig(
+            type=transport, url=url, auth="oauth", oauth_home_assistant_url=home_assistant_url,
+        )},
         registry,
         oauth_handlers={"remote": oauth_handlers},  # type: ignore[arg-type]
     )
@@ -1848,6 +1854,7 @@ async def test_connect_mcp_servers_attaches_oauth_to_remote_http_client(
     assert captured["name"] == "remote"
     assert captured["url"] == url
     assert captured["handlers"] is oauth_handlers
+    assert captured["home_assistant_url"] == home_assistant_url
     if transport == "sse":
         assert captured["transport_auth"] is oauth_auth
     else:
@@ -1865,7 +1872,7 @@ async def test_connect_mcp_servers_skips_background_oauth_without_credentials(
     class AuthorizationRequiredError(RuntimeError):
         pass
 
-    async def _create_auth(*_args: object) -> object:
+    async def _create_auth(*_args: object, **_kwargs: object) -> object:
         raise AuthorizationRequiredError
 
     probe_called = False

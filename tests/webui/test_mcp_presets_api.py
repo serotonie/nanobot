@@ -917,6 +917,32 @@ def test_import_recognizes_known_and_explicit_oauth_servers(
 
 
 @pytest.mark.asyncio
+async def test_home_assistant_oauth_import_survives_edit_and_origin_change_clears_credentials(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_config(tmp_path, monkeypatch)
+    server_url = "http://home.internal:8123/api/mcp/assist"
+    server = {
+        "url": server_url,
+        "auth": "oauth",
+        "oauthHomeAssistantUrl": "https://home.example",
+    }
+    custom_mcp_action("import", {"config": [json.dumps({"mcpServers": {"home": server}})]})
+    assert load_config().tools.mcp_servers["home"].oauth_home_assistant_url == "https://home.example"
+
+    custom_mcp_action("custom", {
+        "name": ["home"], "transport": ["streamableHttp"], "url": [server_url], "auth": ["oauth"],
+    })
+    assert load_config().tools.mcp_servers["home"].oauth_home_assistant_url == "https://home.example"
+
+    await MCPOAuthStorage("home", server_url).set_tokens(OAuthToken(access_token="secret"))
+    server["oauthHomeAssistantUrl"] = "https://other.example"
+    custom_mcp_action("import", {"config": [json.dumps({"mcpServers": {"home": server}})]})
+    assert not mcp_oauth_has_credentials("home", server_url)
+
+
+@pytest.mark.asyncio
 async def test_replacing_oauth_config_removes_its_stored_credentials(
     tmp_path,
     monkeypatch: pytest.MonkeyPatch,

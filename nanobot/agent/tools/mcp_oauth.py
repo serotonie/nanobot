@@ -20,6 +20,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypedDict, cast
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 from filelock import AsyncFileLock, BaseAsyncFileLock, FileLock
@@ -68,6 +69,61 @@ class _CredentialStore(TypedDict):
 
 class MCPAuthorizationRequiredError(RuntimeError):
     """Raised when a background MCP connection needs interactive authorization."""
+
+
+def _http_origin(url: str, *, https_only: bool = False) -> str:
+    parsed = urlsplit(url)
+    if (
+        parsed.scheme not in ({"https"} if https_only else {"http", "https"})
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        raise ValueError("Invalid OAuth origin")
+    try:
+        parsed.port
+    except ValueError as exc:
+        raise ValueError("Invalid OAuth origin") from exc
+    return urlunsplit((parsed.scheme, parsed.netloc, "", "", ""))
+
+
+def _home_assistant_authorization_url(url: str) -> str:
+    origin = _http_origin(url, https_only=True)
+    parsed = urlsplit(url)
+    if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+        raise ValueError("Home Assistant OAuth URL must be an HTTPS origin")
+    return f"{origin}/auth/authorize"
+
+
+async def _home_assistant_metadata_response(
+    response: httpx.Response,
+    request: httpx.Request,
+    server_origin: str,
+    authorization_url: str,
+) -> httpx.Response:
+    if response.status_code != 200:
+        return response
+    try:
+        raw: object = json.loads(await response.aread())
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise ValueError("Invalid Home Assistant OAuth metadata") from exc
+    if not isinstance(raw, dict):
+        raise ValueError("Unexpected Home Assistant OAuth metadata")
+    metadata = cast(dict[str, object], raw)
+    if (
+        metadata.get("authorization_endpoint") != "/auth/authorize"
+        or metadata.get("token_endpoint") != "/auth/token"
+        or metadata.get("client_id_metadata_document_supported") is not True
+        or metadata.get("issuer") not in (None, server_origin, f"{server_origin}/")
+        or metadata.get("revocation_endpoint") not in (None, "/auth/revoke")
+    ):
+        raise ValueError("Unexpected Home Assistant OAuth metadata")
+    metadata["issuer"] = server_origin
+    metadata["authorization_endpoint"] = authorization_url
+    metadata["token_endpoint"] = f"{server_origin}/auth/token"
+    if metadata.get("revocation_endpoint") == "/auth/revoke":
+        metadata["revocation_endpoint"] = f"{server_origin}/auth/revoke"
+    return httpx.Response(200, json=metadata, request=request)
 
 
 @dataclass(frozen=True)
@@ -591,8 +647,13 @@ class _RefreshingOAuthClientProvider(OAuthClientProvider):
         redirect_handler: Callable[[str], Awaitable[None]] | None = None,
         callback_handler: Callable[[], Awaitable[tuple[str, str | None]]] | None = None,
         timeout: float = 300.0,
+        home_assistant_url: str = "",
     ) -> None:
         self._nanobot_storage = storage
+        self._ha_origin = _http_origin(server_url) if home_assistant_url else ""
+        self._ha_authorization_url = (
+            _home_assistant_authorization_url(home_assistant_url) if home_assistant_url else ""
+        )
         self._refresh_attempted = ContextVar("mcp_oauth_refresh_attempted", default=False)
         self._refresh_after_discovery = ContextVar(
             "mcp_oauth_refresh_after_discovery",
@@ -787,6 +848,14 @@ class _RefreshingOAuthClientProvider(OAuthClientProvider):
                         while True:
                             response = yield outgoing
                             if (
+                                self._ha_origin
+                                and str(outgoing.url)
+                                == f"{self._ha_origin}/.well-known/oauth-authorization-server"
+                            ):
+                                response = await _home_assistant_metadata_response(
+                                    response, outgoing, self._ha_origin, self._ha_authorization_url,
+                                )
+                            if (
                                 attempt == 0
                                 and outgoing is request
                                 and response.status_code == 401
@@ -827,10 +896,17 @@ async def create_mcp_oauth_auth(
     server_name: str,
     server_url: str,
     handlers: MCPOAuthHandlers | None = None,
+    *,
+    home_assistant_url: str = "",
 ) -> OAuthClientProvider:
     """Build the official MCP SDK OAuth provider for one configured server."""
     storage = MCPOAuthStorage(server_name, server_url)
+    if home_assistant_url:
+        _home_assistant_authorization_url(home_assistant_url)
+        _http_origin(server_url)
     if handlers is not None:
+        if home_assistant_url:
+            _http_origin(handlers.redirect_uri, https_only=True)
         await storage.prepare_redirect_uri(
             handlers.redirect_uri,
             reset=handlers.reset_credentials,
@@ -838,12 +914,43 @@ async def create_mcp_oauth_auth(
         redirect_uri = handlers.redirect_uri
         redirect_handler = handlers.redirect_handler
         callback_handler = handlers.callback_handler
+        if home_assistant_url:
+            client_id = f"{_http_origin(redirect_uri, https_only=True)}/"
+            previous = await storage.get_snapshot()
+            if (
+                previous.client_info is None
+                or previous.client_info.client_id != client_id
+                or (
+                    previous.oauth_metadata is not None
+                    and str(previous.oauth_metadata.authorization_endpoint)
+                    != _home_assistant_authorization_url(home_assistant_url)
+                )
+            ) and previous.tokens is not None:
+                await storage.clear_tokens_and_client()
+            await storage.set_client_info(OAuthClientInformationFull(
+                client_id=client_id,
+                issuer=_http_origin(server_url),
+                redirect_uris=[AnyUrl(redirect_uri)],
+                token_endpoint_auth_method="none",
+            ))
     else:
         if not await asyncio.to_thread(storage.has_credentials):
             # Do not perform discovery or dynamic registration from a background
             # startup. Interactive OAuth begins only after an explicit user action.
             raise MCPAuthorizationRequiredError("MCP server requires browser authorization")
         redirect_uri = await storage.redirect_uri() or _DEFAULT_REDIRECT_URI
+        if home_assistant_url:
+            snapshot = await storage.get_snapshot()
+            client_id = f"{_http_origin(redirect_uri, https_only=True)}/"
+            if (
+                snapshot.client_info is None
+                or snapshot.client_info.client_id != client_id
+                or snapshot.oauth_metadata is None
+                or str(snapshot.oauth_metadata.authorization_endpoint)
+                != _home_assistant_authorization_url(home_assistant_url)
+                or str(snapshot.oauth_metadata.token_endpoint) != f"{_http_origin(server_url)}/auth/token"
+            ):
+                raise MCPAuthorizationRequiredError("Home Assistant OAuth configuration changed; reconnect")
 
         async def authorization_required(_authorization_url: str) -> None:
             await storage.clear_tokens()
@@ -867,6 +974,7 @@ async def create_mcp_oauth_auth(
         redirect_handler=redirect_handler,
         callback_handler=callback_handler,
         timeout=300,
+        home_assistant_url=home_assistant_url,
     )
 
 

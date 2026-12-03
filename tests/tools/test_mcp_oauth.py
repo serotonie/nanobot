@@ -881,3 +881,149 @@ async def test_official_mcp_sdk_completes_discovery_registration_and_token_excha
     assert snapshot.tokens.refresh_token == "refresh-token"
     assert snapshot.token_issuer == "https://auth.example.com"
     assert snapshot.oauth_issuer == "https://auth.example.com"
+
+
+@pytest.mark.asyncio
+async def test_home_assistant_uses_https_browser_and_internal_token_endpoint(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_data_dir(tmp_path, monkeypatch)
+    server_url = "http://home.internal:8123/api/mcp/assist"
+    authorization_url = ""
+    requests: list[tuple[str, str]] = []
+
+    async def redirect(url: str) -> None:
+        nonlocal authorization_url
+        authorization_url = url
+
+    async def callback() -> tuple[str, str | None]:
+        state = parse_qs(urlsplit(authorization_url).query)["state"][0]
+        return "authorization-code", state
+
+    auth = await create_mcp_oauth_auth(
+        "home",
+        server_url,
+        MCPOAuthHandlers(
+            redirect_uri="https://agent.example/auth/mcp/callback",
+            redirect_handler=redirect,
+            callback_handler=callback,
+        ),
+        home_assistant_url="https://home.example",
+    )
+
+    async def respond(request: httpx.Request) -> httpx.Response:
+        requests.append((request.method, str(request.url)))
+        if str(request.url) == server_url:
+            return httpx.Response(
+                200 if request.headers.get("Authorization") in ("Bearer access-token", "Bearer refreshed-token") else 401
+            )
+        if request.url.path == "/.well-known/oauth-authorization-server":
+            return httpx.Response(200, json={
+                "authorization_endpoint": "/auth/authorize",
+                "token_endpoint": "/auth/token",
+                "revocation_endpoint": "/auth/revoke",
+                "client_id_metadata_document_supported": True,
+                "response_types_supported": ["code"],
+                "code_challenge_methods_supported": ["S256"],
+            })
+        if request.url.path == "/auth/token":
+            params = parse_qs(request.content.decode())
+            assert params["client_id"] == ["https://agent.example/"]
+            if params["grant_type"] == ["refresh_token"]:
+                assert params["refresh_token"] == ["refresh-token"]
+                return httpx.Response(200, json={
+                    "access_token": "refreshed-token",
+                    "refresh_token": "new-refresh-token",
+                    "token_type": "Bearer",
+                    "expires_in": 3600,
+                })
+            assert params["code"] == ["authorization-code"]
+            assert params["code_verifier"]
+            return httpx.Response(200, json={
+                "access_token": "access-token",
+                "refresh_token": "refresh-token",
+                "token_type": "Bearer",
+                "expires_in": 0,
+            })
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond), auth=auth) as client:
+        response = await client.get(server_url)
+
+    assert response.status_code == 200
+    assert urlsplit(authorization_url)._replace(query="").geturl() == "https://home.example/auth/authorize"
+    assert ("POST", "http://home.internal:8123/auth/token") in requests
+    assert not any(url.endswith("/register") for _, url in requests)
+    snapshot = await MCPOAuthStorage("home", server_url).get_snapshot()
+    assert snapshot.tokens is not None
+    assert snapshot.tokens.refresh_token == "refresh-token"
+    assert snapshot.token_issuer == "http://home.internal:8123"
+    refreshed = await create_mcp_oauth_auth(
+        "home", server_url, home_assistant_url="https://home.example",
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond), auth=refreshed) as client:
+        assert (await client.get(server_url)).status_code == 200
+    snapshot = await MCPOAuthStorage("home", server_url).get_snapshot()
+    assert snapshot.tokens is not None
+    assert snapshot.tokens.access_token == "refreshed-token"
+
+    with pytest.raises(MCPAuthorizationRequiredError, match="reconnect"):
+        await create_mcp_oauth_auth("home", server_url, home_assistant_url="https://other.example")
+
+
+@pytest.mark.asyncio
+async def test_home_assistant_rejects_unexpected_oauth_metadata(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_data_dir(tmp_path, monkeypatch)
+
+    async def redirect(_url: str) -> None:
+        pytest.fail("Unexpected metadata must not launch browser authorization")
+
+    async def callback() -> tuple[str, str | None]:
+        pytest.fail("Unexpected metadata must not reach the callback")
+
+    auth = await create_mcp_oauth_auth(
+        "home",
+        "http://home.internal:8123/api/mcp/assist",
+        MCPOAuthHandlers("https://agent.example/auth/mcp/callback", redirect, callback),
+        home_assistant_url="https://home.example",
+    )
+
+    async def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/.well-known/oauth-authorization-server":
+            return httpx.Response(200, json={
+                "authorization_endpoint": "/auth/authorize",
+                "token_endpoint": "http://other.example/token",
+                "client_id_metadata_document_supported": True,
+            })
+        return httpx.Response(401 if request.url.path == "/api/mcp/assist" else 404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond), auth=auth) as client:
+        with pytest.raises(ValueError, match="Unexpected Home Assistant OAuth metadata"):
+            await client.get("http://home.internal:8123/api/mcp/assist")
+
+
+@pytest.mark.asyncio
+async def test_home_assistant_rejects_plain_http_browser_authorization(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_data_dir(tmp_path, monkeypatch)
+
+    async def redirect(_url: str) -> None:
+        return None
+
+    async def callback() -> tuple[str, str | None]:
+        return "code", "state"
+
+    with pytest.raises(ValueError, match="Invalid OAuth origin"):
+        await create_mcp_oauth_auth(
+            "home",
+            "http://home.internal:8123/api/mcp/assist",
+            MCPOAuthHandlers("https://agent.example/auth/mcp/callback", redirect, callback),
+            home_assistant_url="http://home.example",
+        )
+    assert not (tmp_path / "auth" / "mcp.json").exists()

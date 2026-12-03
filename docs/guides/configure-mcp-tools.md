@@ -59,6 +59,12 @@ Restart nanobot and ask a question that requires the MCP tool.
 - For deployment-managed OAuth servers, set `auth` to `oauth` and complete the browser connection from **Apps → MCP**.
 - Keep MCP server commands stable and versioned in deployment docs or scripts.
 
+### Home Assistant
+
+Home Assistant's Assist MCP endpoint uses its own OAuth client and discovery conventions. Configure `"auth": "oauth"` and `"oauthHomeAssistantUrl": "https://home.example.com"` on the MCP server, with `url` set to the Home Assistant `/api/mcp/assist` endpoint. The HTTPS origin must reach the same Home Assistant instance and be accessible to the browser. Nanobot's WebUI callback must also use HTTPS; Home Assistant verifies that the OAuth client ID and callback share an origin. Then connect the server in **Apps → MCP**.
+
+The browser authorization uses the configured HTTPS origin. Discovery, token exchange, refresh and MCP calls use the configured MCP server origin. If that origin is HTTP, tokens and MCP traffic travel unencrypted; allow an internal IP through `tools.ssrfWhitelist` only if you accept this risk. The whitelist applies to all nanobot outbound tools, not just this server.
+
 ## Security notes
 
 - Stdio MCP starts a local process; review the command before enabling it.

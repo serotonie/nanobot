@@ -9,6 +9,7 @@ import logging
 import re
 import ssl
 from pathlib import Path
+from typing import cast
 
 from aiohttp import web
 
@@ -34,24 +35,37 @@ def create_app(provider: LLMProvider, model: str, generation: GenerationSettings
         if not hmac.compare_digest(authorization.encode(), ("Bearer " + token).encode()):
             raise web.HTTPUnauthorized()
         try:
-            data = await request.json()
+            data: object = await request.json()
         except (json.JSONDecodeError, UnicodeDecodeError):
             raise web.HTTPBadRequest(text="Invalid JSON") from None
-        if not isinstance(data, dict) or data.get("model") != model:
+        if not isinstance(data, dict):
             raise web.HTTPBadRequest(text="Invalid model")
-        messages = data.get("messages")
-        if not isinstance(messages, list) or not 1 <= len(messages) <= 8:
+        body = cast(dict[str, object], data)
+        if body.get("model") != model:
+            raise web.HTTPBadRequest(text="Invalid model")
+        raw_messages = body.get("messages")
+        if not isinstance(raw_messages, list):
             raise web.HTTPBadRequest(text="Invalid messages")
-        for item in messages:
+        items = cast(list[object], raw_messages)
+        if not 1 <= len(items) <= 8:
+            raise web.HTTPBadRequest(text="Invalid messages")
+        messages: list[dict[str, str]] = []
+        for item in items:
+            if not isinstance(item, dict):
+                raise web.HTTPBadRequest(text="Invalid messages")
+            message = cast(dict[str, object], item)
+            role = message.get("role")
+            content = message.get("content")
             if (
-                not isinstance(item, dict)
-                or set(item) != {"role", "content"}
-                or item["role"] not in ("system", "user", "assistant")
-                or not isinstance(item["content"], str)
-                or not item["content"]
+                set(message) != {"role", "content"}
+                or not isinstance(role, str)
+                or role not in ("system", "user", "assistant")
+                or not isinstance(content, str)
+                or not content
             ):
                 raise web.HTTPBadRequest(text="Invalid messages")
-        if data.get("response_format") != {"type": "json_object"}:
+            messages.append({"role": role, "content": content})
+        if body.get("response_format") != {"type": "json_object"}:
             raise web.HTTPBadRequest(text="JSON object response required")
         if slots.locked():
             raise web.HTTPServiceUnavailable(text="Model request already in progress")

@@ -2694,3 +2694,23 @@ Set `agents.defaults.toolHintMaxLength` to control the truncation threshold:
 | Option | Default | Description |
 |--------|---------|-------------|
 | `agents.defaults.toolHintMaxLength` | `40` | Maximum characters for tool hint display. Range: 20–500. Higher values show more of the command or path; lower values keep hints compact. |
+
+## Nextcloud meal-planning endpoint
+
+The gateway can expose a separate model-only endpoint for Nextcloud meal
+planning. It is disabled unless `NANOBOT_MEAL_PLAN_API=1`. When enabled, set
+`NANOBOT_MEAL_PLAN_PRESET`, `NANOBOT_MEAL_PLAN_HOST`, `NANOBOT_MEAL_PLAN_PORT`,
+`NANOBOT_MEAL_PLAN_TOKEN_FILE`, `NANOBOT_MEAL_PLAN_CERT_FILE`, and
+`NANOBOT_MEAL_PLAN_KEY_FILE`. The token file must contain a dedicated bearer
+token; the certificate and key enable TLS. Restrict network access to the
+intended client and protect the token and private key as secrets.
+
+The endpoint accepts `POST /chat/completions` with the selected preset's model
+name, text messages, and `response_format: {"type":"json_object"}`. It sends
+no tools to the model, does not run an agent or access workspace memory, and
+does not use preset fallback models. It requires a Codex preset without custom
+provider request-body overrides, which could otherwise change the model or tools.
+Generation settings come from that preset, not the request. Only one request runs
+at a time; concurrent requests receive HTTP 503 rather than waiting. The caller
+must validate all model output.
+Changing the preset or these environment variables requires a gateway restart.

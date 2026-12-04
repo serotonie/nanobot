@@ -8,6 +8,7 @@ from nanobot.session.automation_spec import (
 )
 
 LOCAL_TRIGGER_META = "_local_trigger"
+LOCAL_TRIGGER_DURABLE_DELIVERY = "_local_trigger_durable_delivery"
 
 
 def _local_trigger_history_text(trigger: Mapping[str, Any]) -> str:

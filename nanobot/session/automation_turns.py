@@ -53,5 +53,5 @@ def is_automation_history_message(message: Mapping[str, Any] | None) -> bool:
 
 def is_automation_kind(value: Any) -> bool:
     return isinstance(value, str) and (
-        value == "trigger" or any(spec.kind == value for spec in _automation_specs())
+        value in {"trigger", "heartbeat"} or any(spec.kind == value for spec in _automation_specs())
     )

@@ -110,6 +110,7 @@ from nanobot.session.summary import (
     SessionSummary,
     SessionSummaryCheckpoint,
 )
+from nanobot.triggers.local_session_turns import LOCAL_TRIGGER_DURABLE_DELIVERY
 from nanobot.triggers.local_turns import LocalTriggerTurnCoordinator
 from nanobot.utils.cancellation import shield_and_drain, task_is_cancelling
 from nanobot.utils.document import reference_non_image_attachments
@@ -2381,7 +2382,9 @@ class AgentLoop:
             ctx.streamed_content,
             turn_latency_ms=ctx.turn_latency_ms,
         )
-        if ctx.ephemeral and ctx.outbound is not None:
+        if ctx.outbound is not None and (
+            ctx.ephemeral or ctx.msg.metadata.get(LOCAL_TRIGGER_DURABLE_DELIVERY) is True
+        ):
             ctx.outbound.metadata["_stop_reason"] = ctx.stop_reason
 
     def _redact_persisted_tool_images(

@@ -87,6 +87,7 @@ async def _deliver_to_channel(
     key = session_key or (raw_key if isinstance(raw_key, str) else None)
     if key is None:
         key = f"{msg.channel}:{msg.chat_id}"
+    is_webui_session = False
     if msg.channel == "websocket":
         from nanobot.agent.turn_delivery import TurnRoute
         from nanobot.session.display_history import HISTORY_GENERATION_METADATA_KEY
@@ -97,7 +98,8 @@ async def _deliver_to_channel(
             TurnRoute(msg.channel, msg.chat_id, metadata), key, expected_generation,
         )
         metadata = route.metadata
-        if key == webui_session_key(msg.chat_id):
+        is_webui_session = key == webui_session_key(msg.chat_id)
+        if is_webui_session:
             expected_generation = cast(str, metadata[HISTORY_GENERATION_METADATA_KEY])
     if record and msg.channel != "cli" and msg.content.strip():
         if expected_generation is None:
@@ -109,7 +111,7 @@ async def _deliver_to_channel(
         if msg.media:
             extra["media"] = list(msg.media)
         history_fact = None
-        if durable_webui_heartbeat and msg.channel == "websocket" and key == webui_session_key(msg.chat_id):
+        if durable_webui_heartbeat and is_webui_session:
             from nanobot.webui.history import fact_from_record
             from nanobot.webui.metadata import (
                 WEBUI_MESSAGE_SOURCE_METADATA_KEY,

@@ -111,7 +111,10 @@ async def _deliver_to_channel(
         history_fact = None
         if durable_webui_heartbeat and msg.channel == "websocket" and key == webui_session_key(msg.chat_id):
             from nanobot.webui.history import fact_from_record
-            from nanobot.webui.metadata import WEBUI_MESSAGE_SOURCE_METADATA_KEY, WEBUI_PREPERSISTED_DELIVERY_KEY
+            from nanobot.webui.metadata import (
+                WEBUI_MESSAGE_SOURCE_METADATA_KEY,
+                WEBUI_PREPERSISTED_DELIVERY_KEY,
+            )
 
             source = {"kind": "heartbeat"}
             history_fact = fact_from_record({

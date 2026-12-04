@@ -41,8 +41,8 @@ from nanobot.webui.context_observer import ContextGraphObserver
 from nanobot.webui.media_gateway import WebUIMediaGateway
 from nanobot.webui.metadata import (
     WEBSOCKET_TURN_OWNER_METADATA_KEY,
-    WEBUI_RESTART_CONTROL_METADATA_KEY,
     WEBUI_PREPERSISTED_DELIVERY_KEY,
+    WEBUI_RESTART_CONTROL_METADATA_KEY,
     WEBUI_SYSTEM_COMMAND_TURN_PREFIX,
     WEBUI_TURN_METADATA_KEY,
 )

@@ -106,6 +106,13 @@ Keep these behaviors in mind when relying on automations:
 - **Exact clock times:** Use a cron expression (not an interval) when exact wall-clock timing matters, since intervals recalculate after a run finishes.
 - **Retry on channel failure:** If a chat app is temporarily unreachable before a scheduled reply is sent, the gateway automatically retries for up to one hour (without re-running the model). If a send times out mid-flight, nanobot will not auto-retry to avoid duplicate messages—check the destination first.
 - **Local triggers:** Trigger messages wait in a durable workspace queue if the gateway is offline or if the target chat is busy. Delivery is **at-least-once** (a restart mid-run can replay a trigger), so external scripts should tolerate duplicate messages safely.
+- Integrations creating a trigger through `LocalTriggerStore.create` can set
+  `origin_metadata={"_local_trigger_durable_delivery": True}` to put its
+  resulting messages in the scheduled channel delivery outbox, using the
+  trigger delivery ID as the run ID. This is opt-in and does not change
+  ordinary triggers. A completed trigger is not itself proof of channel
+  delivery: inspect the channel outbox status. Interrupted or uncertain sends
+  become `unknown` and are not retried by that outbox.
 
 ## Troubleshooting
 

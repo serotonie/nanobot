@@ -8,9 +8,10 @@ from typing import Any
 from loguru import logger
 
 from nanobot.agent.automation_turns import AutomationTurnError
+from nanobot.bus.delivery import DELIVERY_RUN_META
 from nanobot.bus.events import InboundMessage, OutboundMessage
 from nanobot.runtime_admission import RuntimeAdmission
-from nanobot.triggers.local_session_turns import LOCAL_TRIGGER_META
+from nanobot.triggers.local_session_turns import LOCAL_TRIGGER_DURABLE_DELIVERY, LOCAL_TRIGGER_META
 from nanobot.triggers.local_store import LocalTriggerStore
 from nanobot.triggers.local_types import LocalTrigger, TriggerDelivery
 from nanobot.webui.metadata import WEBUI_MESSAGE_SOURCE_METADATA_KEY, WEBUI_TURN_METADATA_KEY
@@ -132,6 +133,9 @@ async def _deliver_delivery(
         session_key_override=trigger.session_key,
     )
     response = await submit_turn(msg)
+    if trigger.origin_metadata.get(LOCAL_TRIGGER_DURABLE_DELIVERY) is True:
+        if response is None or response.metadata.get("_stop_reason") != "completed":
+            raise AutomationTurnError("agent turn did not complete successfully")
     store.record_delivery(
         trigger.id,
         status="ok",
@@ -172,6 +176,8 @@ def _write_delivery_run_record(
 
 def _delivery_metadata(trigger: LocalTrigger, delivery: TriggerDelivery) -> dict[str, Any]:
     metadata = dict(trigger.origin_metadata or {})
+    if metadata.get(LOCAL_TRIGGER_DURABLE_DELIVERY) is True:
+        metadata[DELIVERY_RUN_META] = delivery.id
     metadata[LOCAL_TRIGGER_META] = {
         "trigger_id": trigger.id,
         "trigger_name": trigger.name,

@@ -750,16 +750,20 @@ class SessionState:
         extra: Mapping[str, Any],
         *,
         expected_generation: str,
+        history_fact: HistoryFact | None = None,
     ) -> None:
         """Append a delivery only to the existing generation it belongs to."""
         if not expected_generation:
             raise ValueError("delivery requires a session generation")
         values = deepcopy(dict(extra))
+        history_fact = deepcopy(history_fact)
 
         def change(session: Session) -> None:
             if session.generation != expected_generation:
                 raise SessionConflictError("delivery belongs to a replaced session")
             session.add_message("assistant", content, **values)
+            if history_fact is not None and session.policy.persist:
+                self._store.append_history(key, [history_fact], expected_generation=expected_generation)
 
         await self._execute(
             key,

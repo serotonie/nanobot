@@ -1,6 +1,7 @@
 import asyncio
 import os
 import signal
+import time
 from collections.abc import Awaitable, Callable, Coroutine, Iterable
 from contextlib import ExitStack, suppress
 from dataclasses import asdict, replace
@@ -72,6 +73,7 @@ async def _deliver_to_channel(
     record: bool = False,
     session_key: str | None = None,
     session_generation: str | None = None,
+    durable_webui_heartbeat: bool = False,
 ) -> None:
     metadata = dict(msg.metadata or {})
     record = record or bool(metadata.pop("_record_channel_delivery", False))
@@ -97,8 +99,6 @@ async def _deliver_to_channel(
         metadata = route.metadata
         if key == webui_session_key(msg.chat_id):
             expected_generation = cast(str, metadata[HISTORY_GENERATION_METADATA_KEY])
-    if metadata != (msg.metadata or {}):
-        msg = replace(msg, metadata=metadata)
     if record and msg.channel != "cli" and msg.content.strip():
         if expected_generation is None:
             # Cross-target sends admit their target before recording; subsequent
@@ -108,9 +108,29 @@ async def _deliver_to_channel(
         extra: dict[str, Any] = {"_channel_delivery": True}
         if msg.media:
             extra["media"] = list(msg.media)
-        await session_manager.state.record_delivery(
-            key, msg.content, extra, expected_generation=expected_generation,
-        )
+        history_fact = None
+        if durable_webui_heartbeat and msg.channel == "websocket" and key == webui_session_key(msg.chat_id):
+            from nanobot.webui.history import fact_from_record
+            from nanobot.webui.metadata import WEBUI_MESSAGE_SOURCE_METADATA_KEY, WEBUI_PREPERSISTED_DELIVERY_KEY
+
+            source = {"kind": "heartbeat"}
+            history_fact = fact_from_record({
+                "event": "message", "text": msg.content, "source": source,
+                "created_at_ms": int(time.time() * 1000),
+            })
+            metadata[WEBUI_MESSAGE_SOURCE_METADATA_KEY] = source
+            metadata[WEBUI_PREPERSISTED_DELIVERY_KEY] = True
+        if history_fact is None:
+            await session_manager.state.record_delivery(
+                key, msg.content, extra, expected_generation=expected_generation,
+            )
+        else:
+            await session_manager.state.record_delivery(
+                key, msg.content, extra, expected_generation=expected_generation,
+                history_fact=history_fact,
+            )
+    if metadata != (msg.metadata or {}):
+        msg = replace(msg, metadata=metadata)
     await bus.publish_outbound(msg)
 
 
@@ -693,6 +713,7 @@ def _run_claimed_gateway(
                     record=True,
                     session_key=delivery_key,
                     session_generation=delivery_generation,
+                    durable_webui_heartbeat=True,
                 )
             else:
                 logger.info("Heartbeat: silenced by post-run evaluation")

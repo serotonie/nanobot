@@ -42,6 +42,7 @@ from nanobot.webui.media_gateway import WebUIMediaGateway
 from nanobot.webui.metadata import (
     WEBSOCKET_TURN_OWNER_METADATA_KEY,
     WEBUI_RESTART_CONTROL_METADATA_KEY,
+    WEBUI_PREPERSISTED_DELIVERY_KEY,
     WEBUI_SYSTEM_COMMAND_TURN_PREFIX,
     WEBUI_TURN_METADATA_KEY,
 )
@@ -420,6 +421,7 @@ class WebUIOutboundDelivery:
     ) -> bool:
         if (
             (metadata or {}).get(WEBUI_RESTART_CONTROL_METADATA_KEY) is True
+            or (metadata or {}).get(WEBUI_PREPERSISTED_DELIVERY_KEY) is True
             or not self._temporary_chats.should_persist_transcript(chat_id)
         ):
             self._transcripts.prepare_event(

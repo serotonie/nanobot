@@ -2,6 +2,12 @@
 
 The nanobot gateway is the long-running self-hosted AI agent process that keeps WebUI sessions, chat apps, automations, local triggers, heartbeat jobs, Dream, and WebSocket delivery online.
 
+Heartbeat results addressed to a WebSocket session are recorded atomically with
+their session delivery before being queued for live delivery. They appear in the
+session's WebUI history with source kind `heartbeat`, including after a restart.
+This makes the result recoverable; it does not guarantee that a disconnected client
+has read or acknowledged it.
+
 ## What you will build
 
 - a verified nanobot config

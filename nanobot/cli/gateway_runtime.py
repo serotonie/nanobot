@@ -756,6 +756,33 @@ def _run_claimed_gateway(
             registry=tools,
         )
 
+    async def _mail_webhook_check(account_id: int, mailbox_id: int) -> bool:
+        import json
+
+        from nanobot.agent.tools.registry import is_tool_error_result
+
+        await mcp_provider.connect()
+        tool = tools.get("mcp_nextcloud_mail_list_messages")
+        if tool is None:
+            raise RuntimeError("Nextcloud message tool is unavailable")
+        result = await tool.execute(mailbox_id=mailbox_id, limit=1)
+        if is_tool_error_result(result):
+            raise RuntimeError("Nextcloud folder access could not be verified")
+        raw: object = json.loads(result)
+        if not isinstance(raw, dict):
+            raise RuntimeError("Invalid Nextcloud message response")
+        payload = cast(dict[str, object], raw)
+        raw_folders = payload.get("folders")
+        if not isinstance(raw_folders, list):
+            raise RuntimeError("Invalid Nextcloud folders")
+        for raw_folder in cast(list[object], raw_folders):
+            if not isinstance(raw_folder, dict):
+                raise RuntimeError("Invalid Nextcloud folder")
+            folder = cast(dict[str, object], raw_folder)
+            if folder.get("accountId") == account_id and folder.get("mailboxId") == mailbox_id:
+                return True
+        return False
+
     channels = ChannelManager(
         config,
         bus,
@@ -771,6 +798,7 @@ def _run_claimed_gateway(
         webui_runtime_capabilities=webui_runtime_capabilities,
         webui_mcp_runtime_status=mcp_provider.runtime_status,
         webui_mcp_reload=mcp_provider.reload,
+        mail_webhook_check=_mail_webhook_check,
         webui_image_generation_reload=_webui_image_generation_reload,
         webui_skill_state_action=_webui_skill_state_action,
         webui_recovery_action=recovery.handle_action,

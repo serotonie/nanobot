@@ -9,6 +9,7 @@ from loguru import logger as default_logger
 
 from nanobot.channels.websocket.attachment_http import AttachmentHTTP
 from nanobot.channels.websocket.attachment_store import AttachmentStore
+from nanobot.channels.websocket.mail_webhook import MailboxCheck, MailWebhook
 from nanobot.config.loader import get_config_path
 from nanobot.config.paths import get_media_dir
 from nanobot.webui.automation_routes import WebUIAutomationRoutes
@@ -42,6 +43,7 @@ class GatewayServices:
     tokens: GatewayTokenStore
     media: WebUIMediaGateway
     uploads: AttachmentHTTP
+    mail_webhook: MailWebhook
     ingress: WebUIIngressPolicy
     transcripts: WebUITranscriptRecorder
     workspaces: WebUIWorkspaceController
@@ -76,6 +78,7 @@ def build_gateway_services(
     channel_runtime_status: Callable[[], dict[str, Any]] | None = None,
     mcp_runtime_status: Callable[[], Mapping[str, str]] | None = None,
     mcp_reload: Callable[[], Awaitable[dict[str, Any]]] | None = None,
+    mail_webhook_check: MailboxCheck | None = None,
     image_generation_reload: Callable[[], Awaitable[dict[str, Any]]] | None = None,
     skill_state_action: Callable[[set[str]], None] | None = None,
     recovery_action: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
@@ -166,6 +169,7 @@ def build_gateway_services(
         tokens=tokens,
         media=media,
         uploads=uploads,
+        mail_webhook=MailWebhook(local_trigger_store, config.token, mail_webhook_check),
         ingress=ingress,
         transcripts=transcripts,
         workspaces=workspaces,

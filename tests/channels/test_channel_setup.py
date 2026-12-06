@@ -45,6 +45,7 @@ INTERNAL_CHANNEL_FIELDS = {
         "host",
         "maxMessageBytes",
         "path",
+        "peers",
         "pingIntervalS",
         "pingTimeoutS",
         "port",

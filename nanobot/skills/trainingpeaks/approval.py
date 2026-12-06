@@ -8,9 +8,8 @@ import os
 import re
 import sys
 from email.message import Message
-from http.client import HTTPResponse
 from pathlib import Path
-from typing import cast
+from typing import IO, cast
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -18,7 +17,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(
-        self, req: Request, fp: HTTPResponse, code: int, msg: str, headers: Message, newurl: str,
+        self, req: Request, fp: IO[bytes], code: int, msg: str, headers: Message, newurl: str,
     ) -> None:
         return None
 

@@ -22,6 +22,7 @@ These skills are adapted from [OpenClaw](https://github.com/openclaw/openclaw)'s
 | `weather` | Get weather info using wttr.in and Open-Meteo |
 | `summarize` | Summarize URLs, files, and YouTube videos |
 | `tmux` | Remote-control tmux sessions |
+| `trainingpeaks` | Review and confirm TrainingPeaks MCP approval proposals |
 | `clawhub` | Search and install skills from ClawHub registry |
 | `skill-creator` | Create new skills |
 | `nanobot-document` | Explain nanobot usage, configuration, and troubleshooting from bundled docs |

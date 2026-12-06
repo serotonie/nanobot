@@ -39,9 +39,9 @@ class MailWebhookTests(unittest.IsolatedAsyncioTestCase):
         config = WebSocketConfig(port=0, token_issue_secret="test-secret")
         workspace = self.root / "workspace"
         workspace.mkdir()
+        self.sessions = SessionManager(workspace, sessions_root=self.root / "sessions")
         gateway = build_gateway_services(
-            config=config, bus=bus,
-            session_manager=SessionManager(workspace, sessions_root=self.root / "sessions"),
+            config=config, bus=bus, session_manager=self.sessions,
             static_dist_path=None, workspace_path=workspace, default_restrict_to_workspace=True,
             runtime_model_name=None, runtime_surface="browser", runtime_capabilities_overrides=None,
             config_path=self.root / "config.json", local_trigger_store=self.store,
@@ -66,6 +66,7 @@ class MailWebhookTests(unittest.IsolatedAsyncioTestCase):
         await self.http.close()
         await self.channel.stop()
         await self.task
+        await self.sessions.state.aclose()
         self.paths.stop()
         self.tmp.cleanup()
 

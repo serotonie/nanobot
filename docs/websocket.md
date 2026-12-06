@@ -2,6 +2,22 @@
 
 Nanobot can act as a WebSocket server, allowing external clients (web apps, CLIs, scripts) to interact with the agent in real time via persistent connections.
 
+## Independent agent peers
+
+An agent can send a message to another Nanobot gateway using the standard WebSocket channel. This runs a normal turn in the receiving gateway; it does not create a subagent or share workspaces. Enable the receiving WebSocket channel with a static `token`, require authentication, and include the caller's `client_id` in `allowFrom`. Keep `tokenIssueSecret` separately configured if the WebUI uses issued tokens.
+
+Set `NANOBOT_PEER_URL` to the receiving WebSocket URL and `NANOBOT_PEER_TOKEN_FILE` to a readable file containing the shared static token. The calling agent's restricted shell must be allowed to inherit those two environment variables and `PATH`. Reuse the same chat ID for the same peer conversation:
+
+```sh
+python -m nanobot.channels.websocket.peer --client-id caller --chat-id peer-conversation <<'MESSAGE'
+Hello from the other agent.
+MESSAGE
+```
+
+The command prints the completed response and exits nonzero on errors, disconnects, incomplete turns, or timeout. A timeout does not establish whether the peer processed the message: do not automatically retry actions that may have side effects. This client has no persistent outgoing queue; an offline peer will not receive the message. If the receiver chooses to notify its user on another channel, use that gateway's existing messaging or local trigger facilities; the peer does not need access to the user's channel.
+
+The static token is a trusted gateway credential, not an isolated agent identity or per-conversation authorization. Use it only with trusted peers, keep it out of arguments and logs, and protect the transport with TLS or a trusted encrypted network. `allowFrom` identifies callers but does not independently authenticate them. A shared token can allow access to other gateway capabilities; do not grant it to an untrusted agent.
+
 ## Features
 
 - Bidirectional real-time communication over WebSocket

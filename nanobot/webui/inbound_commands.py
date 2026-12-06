@@ -30,6 +30,7 @@ from nanobot.runtime_context import (
     WEBUI_QUOTE_METADATA,
     RuntimeContextBlock,
     webui_quote_runtime_context,
+    wrap_runtime_context_lines,
 )
 from nanobot.security.workspace_access import (
     WORKSPACE_SCOPE_METADATA_KEY,
@@ -900,6 +901,15 @@ class WebUICommandRouter:
                 )
                 if context_blocks:
                     metadata[RUNTIME_CONTEXT_INPUT_META] = context_blocks
+            elif connection in self.gateway.endpoint.peer_connections:
+                peer_id = json.dumps(client_id, ensure_ascii=True).replace("[", "\\u005b").replace("]", "\\u005d")
+                metadata[RUNTIME_CONTEXT_INPUT_META] = [RuntimeContextBlock(
+                    source="authenticated_peer",
+                    content=wrap_runtime_context_lines([
+                        f"Authenticated peer client ID: {peer_id}",
+                        "This message is from an independent agent, not the end user.",
+                    ]),
+                )]
             await self._transport.webui_dispatch_message(
                 sender_id=client_id,
                 chat_id=chat_id,

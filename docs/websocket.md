@@ -19,7 +19,7 @@ An agent can send a message to another Nanobot gateway using the standard WebSoc
 }
 ```
 
-Provide `PEER_TOKEN` to the receiving gateway through a secret, not a literal in the configuration. The peer token must be at least 16 characters, unique and different from gateway tokens. It permits only WebSocket messages and attachment to the specified conversation, not other conversations, HTTP APIs, uploads or direct shell and gateway commands. The peer can still influence the receiving agent through conversation and its tools: treat its content as untrusted data and enforce user-approval requirements independently. Tokens require TLS or a trusted encrypted network.
+Provide `PEER_TOKEN` to the receiving gateway through a secret, not a literal in the configuration. The peer token must be at least 16 characters, unique and different from gateway tokens. It permits only WebSocket messages and attachment to the specified conversation, not other conversations, HTTP APIs, uploads or direct shell and gateway commands. The receiving agent sees the authenticated peer's client ID in runtime context, distinguishing it from the end user. The peer can still influence the receiving agent through conversation and its tools: treat its content as untrusted data and enforce user-approval requirements independently. Tokens require TLS or a trusted encrypted network.
 
 Set `NANOBOT_PEER_URL` to the receiving WebSocket URL and `NANOBOT_PEER_TOKEN_FILE` to a readable file containing that peer token. The calling agent's restricted shell must be allowed to inherit those two environment variables and `PATH`. Reuse the configured chat ID:
 

@@ -15,6 +15,7 @@ from loguru import logger
 
 from nanobot.bus.delivery import PEER_DELIVERY_RUN_PREFIX, DeliveryRequest
 from nanobot.bus.events import OutboundMessage
+from nanobot.runtime_context import RUNTIME_CONTEXT_INPUT_META
 
 DeliveryStatus = Literal["pending", "sending", "sent", "failed", "unknown"]
 RETRY_SECONDS = 30
@@ -74,9 +75,9 @@ class DeliveryOutbox:
         delivery_id = uuid.uuid4().hex
         data = asdict(msg)
         data["delivery_id"] = delivery_id
-        # Cron prompt audit data is already in the run record, not routing context.
+        # Prompt context belongs to the inbound turn, not the outbound envelope.
         data["metadata"] = {key: value for key, value in msg.metadata.items()
-                            if not key.startswith("_cron_")}
+                            if not key.startswith("_cron_") and key != RUNTIME_CONTEXT_INPUT_META}
         payload = json.dumps(data, ensure_ascii=False)
         if len(payload.encode("utf-8")) > MAX_PAYLOAD_BYTES:
             raise ValueError("Scheduled delivery exceeds the 1 MiB queue limit")

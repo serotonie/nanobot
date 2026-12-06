@@ -126,6 +126,14 @@ class PeerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(answer, "Hello coach")
                 metadata = channel.webui_dispatch_message.await_args.kwargs["metadata"]
                 self.assertTrue(metadata["_delivery_run_id"].startswith("peer:peer-chat:"))
+                peer_context = metadata["_runtime_context_blocks"][0]
+                self.assertEqual(peer_context.source, "authenticated_peer")
+                self.assertIn('"coach"', peer_context.content)
+                self.assertIn("not the end user", peer_context.content)
+                self.assertIn(
+                    'Authenticated peer client ID: "coach"',
+                    str(provider.chat_stream_with_retry.await_args_list),
+                )
                 self.assertFalse(any(item.channel == "signal" for item in deliveries.ready()))
                 provider.chat_stream_with_retry = AsyncMock(side_effect=[
                     LLMResponse(content=None, tool_calls=[ToolCallRequest(

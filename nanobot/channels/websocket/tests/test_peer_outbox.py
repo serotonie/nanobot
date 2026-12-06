@@ -3,15 +3,76 @@ import json
 import socket
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
 
 from websockets.asyncio.server import serve
 
-from nanobot.channels.websocket.peer_outbox import PeerOutbox, run_peer_outbox
+from nanobot.bus.delivery import DeliveryRequest
+from nanobot.bus.events import OutboundMessage
+from nanobot.bus.outbound_events import ProgressEvent, StreamedResponseEvent
+from nanobot.channels.websocket.peer_outbox import PeerAutomationForwarder, PeerOutbox, run_peer_outbox
+from nanobot.cron.session_turns import CRON_TRIGGER_META
 from nanobot.runtime_admission import RuntimeAdmission
 
 
 class PeerOutboxTests(unittest.IsolatedAsyncioTestCase):
+    async def test_real_bound_cron_result_is_forwarded(self):
+        from nanobot.agent.loop import AgentLoop
+        from nanobot.bus.queue import MessageBus
+        from nanobot.cron.bound_runner import run_bound_cron_job
+        from nanobot.cron.service import CronService
+        from nanobot.cron.types import CronSchedule
+        from nanobot.providers.base import GenerationSettings, LLMResponse
+        from nanobot.session.manager import SessionManager
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bus = MessageBus()
+            outbox = PeerOutbox(root / "peer.sqlite3")
+            bus.outbound_recorder = PeerAutomationForwarder(outbox, "source", "coach", "destination").cron
+            sessions = SessionManager(root)
+            cron = CronService(root / "cron" / "jobs.json")
+            job = cron.add_job(
+                "Reminder", CronSchedule(kind="every", every_ms=86400000), "Reminder",
+                session_key="websocket:source", origin_channel="websocket", origin_chat_id="source",
+            )
+            provider = MagicMock(aclose=AsyncMock())
+            provider.get_default_model.return_value = "test-model"
+            provider.generation = GenerationSettings(max_tokens=100)
+            provider.can_resume_conversation_state.return_value = False
+            provider.estimate_prompt_tokens.return_value = (100, "test")
+            provider.chat_stream_with_retry = AsyncMock(return_value=LLMResponse(content="Important reminder"))
+            agent = AgentLoop(bus=bus, provider=provider, workspace=root, model="test-model",
+                              session_manager=sessions, cron_service=cron)
+            try:
+                await asyncio.wait_for(run_bound_cron_job(job, agent=agent, cron=cron), timeout=20)
+                self.assertEqual(outbox.next_pending()["content"], "Important reminder")
+            finally:
+                await agent.aclose()
+                await sessions.state.aclose()
+
+    async def test_forward_scheduled_results_only_for_the_configured_session(self):
+        with tempfile.TemporaryDirectory() as directory:
+            outbox = PeerOutbox(Path(directory) / "outbox.sqlite3")
+            forwarder = PeerAutomationForwarder(outbox, "source", "coach", "destination")
+            message = OutboundMessage(
+                channel="websocket", chat_id="source", content="result",
+                metadata={CRON_TRIGGER_META: {"run_id": "run"}},
+                delivery=DeliveryRequest("run", "websocket:source", None),
+            )
+            forwarder.cron(replace(message, chat_id="other"))
+            forwarder.cron(replace(message, metadata={}))
+            forwarder.cron(replace(message, event=ProgressEvent()))
+            self.assertIsNone(outbox.next_pending())
+            forwarder.cron(message)
+            forwarder.cron(replace(message, event=StreamedResponseEvent()))
+            self.assertEqual(len(outbox.list_unresolved()), 1)
+            item = outbox.next_pending()
+            self.assertEqual((item["client_id"], item["chat_id"], item["content"]),
+                             ("coach", "destination", "result"))
+
     async def test_idempotency_and_interrupted_send(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "outbox.sqlite3"
@@ -103,6 +164,11 @@ class PeerOutboxTests(unittest.IsolatedAsyncioTestCase):
                     await asyncio.sleep(0.15)
                     self.assertEqual(len(received), 1)
                     self.assertIsNone(outbox.next_pending())
+                    outbox.resolve("one", retry=True)
+                    async with asyncio.timeout(5):
+                        while len(received) < 2:
+                            await asyncio.sleep(0.02)
+                    self.assertEqual(received[0]["turn_id"], received[1]["turn_id"])
                 finally:
                     worker.cancel()
                     with self.assertRaises(asyncio.CancelledError):

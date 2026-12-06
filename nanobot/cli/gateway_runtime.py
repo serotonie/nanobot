@@ -74,6 +74,7 @@ async def _deliver_to_channel(
     session_key: str | None = None,
     session_generation: str | None = None,
     durable_webui_heartbeat: bool = False,
+    forward_heartbeat: Callable[[OutboundMessage], None] | None = None,
 ) -> None:
     metadata = dict(msg.metadata or {})
     record = record or bool(metadata.pop("_record_channel_delivery", False))
@@ -118,6 +119,8 @@ async def _deliver_to_channel(
                 WEBUI_PREPERSISTED_DELIVERY_KEY,
             )
 
+            if forward_heartbeat is not None:
+                forward_heartbeat(msg)
             source = {"kind": "heartbeat"}
             history_fact = fact_from_record({
                 "event": "message", "text": msg.content, "source": source,
@@ -621,10 +624,24 @@ def _run_claimed_gateway(
         schedule_background=_schedule_webui_background,
         recovery=recovery,
     )
+    peer_outbox_path = os.environ.get("NANOBOT_PEER_OUTBOX")
+    forward_source = os.environ.get("NANOBOT_PEER_SOURCE_CHAT_ID")
+    forward_client = os.environ.get("NANOBOT_PEER_CLIENT_ID")
+    forward_chat = os.environ.get("NANOBOT_PEER_CHAT_ID")
+    peer_forwarder = None
+    if any((forward_source, forward_client, forward_chat)):
+        if not peer_outbox_path or not forward_source or not forward_client or not forward_chat:
+            raise ValueError("Peer automation forwarding requires outbox, source chat, client ID and peer chat")
+        from nanobot.channels.websocket.peer_outbox import PeerAutomationForwarder, PeerOutbox
+
+        peer_forwarder = PeerAutomationForwarder(
+            PeerOutbox(Path(peer_outbox_path)), forward_source, forward_client, forward_chat,
+        )
     deliver_to_channel = partial(
         _deliver_to_channel,
         bus=bus,
         session_manager=session_manager,
+        forward_heartbeat=peer_forwarder.heartbeat if peer_forwarder else None,
     )
 
     message_tool = agent.tools.get("message")
@@ -785,6 +802,16 @@ def _run_claimed_gateway(
         webui_discard_session=agent.discard_session,
         config_path=Path(config_path),
     )
+    if peer_forwarder is not None:
+        forwarder = peer_forwarder
+        scheduled_recorder = bus.outbound_recorder
+
+        def record_peer_automation(msg: OutboundMessage) -> None:
+            forwarder.cron(msg)
+            if scheduled_recorder is not None:
+                scheduled_recorder(msg)
+
+        bus.outbound_recorder = record_peer_automation
 
     async def _pick_heartbeat_target() -> tuple[str, str]:
         archived_keys = await ensure_webui_session_archives(session_manager.state)
@@ -1041,7 +1068,7 @@ def _run_claimed_gateway(
                     _health_server(config.gateway.host, port),
                     name="nanobot-health-server",
                 ))
-            if peer_outbox_path := os.environ.get("NANOBOT_PEER_OUTBOX"):
+            if peer_outbox_path:
                 from nanobot.channels.websocket.peer_outbox import PeerOutbox, run_peer_outbox
 
                 peer_url = os.environ.get("NANOBOT_PEER_URL", "")

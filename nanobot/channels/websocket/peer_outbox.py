@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -18,7 +19,10 @@ from filelock import FileLock
 from loguru import logger
 from websockets.exceptions import WebSocketException
 
+from nanobot.bus.events import OutboundMessage
+from nanobot.bus.outbound_events import StreamedResponseEvent
 from nanobot.channels.websocket.peer import ask_peer
+from nanobot.cron.session_turns import cron_trigger
 from nanobot.runtime_admission import RuntimeAdmission
 from nanobot.webui.session_identity import is_valid_webui_chat_id
 
@@ -144,6 +148,42 @@ class PeerOutbox:
             ).rowcount
         if changed != 1:
             raise ValueError("Peer message is not uncertain")
+
+
+class PeerAutomationForwarder:
+    """Forward completed automation output from one local conversation to a peer."""
+
+    def __init__(self, outbox: PeerOutbox, source_chat: str, client_id: str, chat_id: str) -> None:
+        if (
+            not is_valid_webui_chat_id(source_chat)
+            or not is_valid_webui_chat_id(chat_id)
+            or not 1 <= len(client_id) <= 128
+            or client_id != client_id.strip()
+        ):
+            raise ValueError("Invalid peer automation source or destination")
+        self.outbox = outbox
+        self.source_chat = source_chat
+        self.client_id = client_id
+        self.chat_id = chat_id
+
+    def cron(self, msg: OutboundMessage) -> None:
+        trigger = cron_trigger(msg.metadata)
+        if (
+            msg.channel != "websocket" or msg.chat_id != self.source_chat
+            or msg.delivery is None or msg.delivery.session_key != f"websocket:{self.source_chat}"
+            or trigger is None or trigger.get("run_id") != msg.delivery.run_id
+            or (msg.event is not None and not isinstance(msg.event, StreamedResponseEvent))
+            or not msg.content.strip()
+        ):
+            return
+        identity = hashlib.sha256(
+            (msg.delivery.run_id + "\0" + msg.content).encode("utf-8"),
+        ).hexdigest()
+        self.outbox.enqueue(self.client_id, self.chat_id, msg.content, f"cron:{identity}")
+
+    def heartbeat(self, msg: OutboundMessage) -> None:
+        if msg.channel == "websocket" and msg.chat_id == self.source_chat and msg.content.strip():
+            self.outbox.enqueue(self.client_id, self.chat_id, msg.content)
 
 
 async def run_peer_outbox(

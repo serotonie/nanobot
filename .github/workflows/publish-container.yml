@@ -45,6 +45,18 @@ jobs:
         with:
           context: .
           platforms: linux/amd64,linux/arm64
+          build-args: |
+            NANOBOT_CHANNELS=
           push: true
-          tags: ghcr.io/${{ github.repository }}:latest
+          tags: ghcr.io/${{ github.repository }}:build-${{ github.run_id }}-${{ github.run_attempt }}
           labels: org.opencontainers.image.revision=${{ github.sha }}
+      - name: Promote the image if the tested commit is still main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          COMMIT: ${{ github.sha }}
+          IMAGE: ghcr.io/${{ github.repository }}
+          BUILD_TAG: build-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          test "$(gh api "repos/$REPOSITORY/commits/main" --jq .sha)" = "$COMMIT"
+          docker buildx imagetools create --tag "$IMAGE:latest" "$IMAGE:$BUILD_TAG"

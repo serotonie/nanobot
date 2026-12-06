@@ -4,6 +4,7 @@ import hmac
 from collections.abc import Callable
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
+from weakref import WeakKeyDictionary
 
 from websockets.asyncio.server import ServerConnection
 from websockets.http11 import Request as WsRequest
@@ -48,6 +49,7 @@ class WebUIGatewayEndpoint:
         self._http = http
         self._tokens = tokens
         self.webui_connections: set[ServerConnection] = set()
+        self.peer_connections: WeakKeyDictionary[ServerConnection, str] = WeakKeyDictionary()
 
     async def process_request(
         self,
@@ -91,6 +93,12 @@ class WebUIGatewayEndpoint:
 
         supplied = query_first(query, "token")
         static_token = self._config.token.strip()
+        client_id = query_first(query, "client_id") or ""
+        if supplied:
+            for peer in self._config.peers:
+                if client_id == peer.client_id and hmac.compare_digest(supplied.encode(), peer.token.encode()):
+                    self.peer_connections[connection] = peer.chat_id
+                    return None
         if static_token:
             if supplied and hmac.compare_digest(supplied, static_token):
                 return None
@@ -116,6 +124,8 @@ class WebUIGatewayEndpoint:
 
     def discard_connection(self, connection: ServerConnection) -> None:
         self.webui_connections.discard(connection)
+        self.peer_connections.pop(connection, None)
 
     def clear(self) -> None:
         self.webui_connections.clear()
+        self.peer_connections.clear()

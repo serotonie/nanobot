@@ -47,7 +47,7 @@ class PeerOutbox:
                 db.execute("""CREATE TABLE IF NOT EXISTS messages (
                     id TEXT PRIMARY KEY, client_id TEXT NOT NULL, chat_id TEXT NOT NULL,
                     content TEXT NOT NULL, status TEXT NOT NULL,
-                    response TEXT, error TEXT, created INTEGER NOT NULL
+                    response TEXT, error TEXT, created INTEGER NOT NULL, turn_id TEXT NOT NULL
                 )""")
                 yield db
         finally:
@@ -81,8 +81,8 @@ class PeerOutbox:
                 raise RuntimeError("Peer outbox is full; inspect pending and uncertain messages")
             db.execute(
                 "INSERT INTO messages VALUES (?, ?, ?, ?, 'pending', NULL, NULL, "
-                "CAST(strftime('%s','now') AS INTEGER))",
-                (message_id, client_id, chat_id, content),
+                "CAST(strftime('%s','now') AS INTEGER), ?)",
+                (message_id, client_id, chat_id, content, uuid.uuid4().hex),
             )
         return message_id
 
@@ -131,7 +131,7 @@ class PeerOutbox:
     def list_unresolved(self) -> list[sqlite3.Row]:
         with self._connect() as db:
             return db.execute(
-                "SELECT id, status, error FROM messages WHERE status!='completed' ORDER BY rowid",
+                "SELECT id, turn_id, status, error FROM messages WHERE status!='completed' ORDER BY rowid",
             ).fetchall()
 
     def resolve(self, message_id: str, *, retry: bool) -> None:
@@ -177,7 +177,7 @@ async def run_peer_outbox(
                         token = token_file.read_text(encoding="utf-8").strip()
                         response = await ask_peer(
                             url, token, str(item["client_id"]), str(item["chat_id"]),
-                            str(item["content"]), before_send=before_send,
+                            str(item["content"]), before_send=before_send, turn_id=str(item["turn_id"]),
                         )
                     except asyncio.CancelledError:
                         if submitted:
@@ -227,7 +227,7 @@ def main() -> int:
             if item is None:
                 raise ValueError("Peer message not found")
             print(json.dumps({
-                "id": item["id"], "status": item["status"],
+                "id": item["id"], "turn_id": item["turn_id"], "status": item["status"],
                 "response": item["response"], "error": item["error"],
             }, ensure_ascii=False))
         elif args.action == "list":

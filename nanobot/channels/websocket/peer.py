@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import sys
 import uuid
 from collections.abc import Callable
@@ -65,6 +66,7 @@ async def receive_response(socket: ClientConnection, chat_id: str, turn_id: str)
 async def ask_peer(
     url: str, token: str, client_id: str, chat_id: str, message: str, *, timeout: float = 600,
     before_send: Callable[[], None] | None = None,
+    turn_id: str | None = None,
 ) -> str:
     if not all(value.strip() for value in (url, token, client_id, chat_id, message)):
         raise ValueError("Peer URL, token, client ID, chat ID and message are required")
@@ -76,7 +78,10 @@ async def ask_peer(
         raise ValueError("Peer URL must not contain client_id or token parameters")
     query.extend((("client_id", client_id), ("token", token)))
     uri = urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(query), ""))
-    turn_id = uuid.uuid4().hex
+    if turn_id is None:
+        turn_id = uuid.uuid4().hex
+    elif re.fullmatch(r"[0-9a-f]{32}", turn_id) is None:
+        raise ValueError("Invalid peer turn ID")
     async with connect(uri, open_timeout=10, close_timeout=5) as socket:
         ready = _decode_event(await asyncio.wait_for(socket.recv(), timeout=10))
         if ready.get("event") != "ready":

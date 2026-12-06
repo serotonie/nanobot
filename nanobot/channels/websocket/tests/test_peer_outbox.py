@@ -68,6 +68,7 @@ class PeerOutboxTests(unittest.IsolatedAsyncioTestCase):
                             await asyncio.sleep(0.02)
                     self.assertEqual(outbox.get("one")["response"], "acknowledged")
                     self.assertEqual(len(requests), 1)
+                    self.assertEqual(requests[0]["turn_id"], outbox.get("one")["turn_id"])
             finally:
                 worker.cancel()
                 with self.assertRaises(asyncio.CancelledError):

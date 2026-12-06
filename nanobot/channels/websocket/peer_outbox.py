@@ -10,9 +10,9 @@ import re
 import sqlite3
 import sys
 import uuid
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
 
 from filelock import FileLock
 from loguru import logger
@@ -20,6 +20,7 @@ from websockets.exceptions import WebSocketException
 
 from nanobot.channels.websocket.peer import ask_peer
 from nanobot.runtime_admission import RuntimeAdmission
+from nanobot.webui.session_identity import is_valid_webui_chat_id
 
 _ID = re.compile(r"[a-zA-Z0-9._:-]{1,128}")
 _MAX_MESSAGE_BYTES = 1024 * 1024
@@ -35,7 +36,7 @@ class PeerOutbox:
         self.path = path
 
     @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
+    def _connect(self) -> Generator[sqlite3.Connection, None, None]:
         self.path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
         fd = os.open(self.path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
         os.close(fd)
@@ -53,8 +54,12 @@ class PeerOutbox:
             db.close()
 
     def enqueue(self, client_id: str, chat_id: str, content: str, message_id: str | None = None) -> str:
-        message_id = message_id or uuid.uuid4().hex
-        if not _ID.fullmatch(message_id) or not client_id.strip() or not chat_id.strip():
+        if message_id is None:
+            message_id = uuid.uuid4().hex
+        if (
+            not _ID.fullmatch(message_id) or not 1 <= len(client_id) <= 128
+            or client_id != client_id.strip() or not is_valid_webui_chat_id(chat_id)
+        ):
             raise ValueError("Invalid message ID, client ID or chat ID")
         if not content.strip() or len(content.encode("utf-8")) > _MAX_MESSAGE_BYTES:
             raise ValueError("Peer message is empty or exceeds 1 MiB")

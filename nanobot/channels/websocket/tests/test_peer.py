@@ -21,6 +21,7 @@ class PeerTests(unittest.IsolatedAsyncioTestCase):
         from nanobot.bus.outbound_events import TurnEndEvent
         from nanobot.bus.queue import MessageBus
         from nanobot.channels.outbox import DeliveryOutbox
+        from nanobot.channels.websocket.peer_outbox import PeerOutbox, run_peer_outbox
         from nanobot.channels.websocket.runtime import WebSocketChannel, WebSocketConfig
         from nanobot.providers.base import GenerationSettings, LLMResponse, ToolCallRequest
         from nanobot.session.manager import SessionManager
@@ -68,6 +69,7 @@ class PeerTests(unittest.IsolatedAsyncioTestCase):
             unsubscribe = coordinator.subscribe()
             server = asyncio.create_task(channel.start())
             worker = asyncio.create_task(agent.run())
+            peer_worker = None
 
             async def forward_turn():
                 while True:
@@ -85,8 +87,23 @@ class PeerTests(unittest.IsolatedAsyncioTestCase):
                             self.fail("WebSocket server stopped")
                         await asyncio.sleep(0.01)
                 port = channel._server.sockets[0].getsockname()[1]
+                peer_token = root / "peer-token"
+                peer_token.write_text("peer-test-token-123")
+                peer_outbox = PeerOutbox(root / "peer-outbox.sqlite3")
+                peer_worker = asyncio.create_task(run_peer_outbox(
+                    peer_outbox, url=f"ws://127.0.0.1:{port}/ws", token_file=peer_token,
+                    admission=bus.admission, retry_seconds=0.02,
+                ))
+
+                async def await_peer(message_id):
+                    async with asyncio.timeout(20):
+                        while peer_outbox.get(message_id)["status"] != "completed":
+                            await asyncio.sleep(0.02)
+                    return peer_outbox.get(message_id)["response"]
+
+                peer_outbox.enqueue("coach", "peer-chat", "Hello", "first")
                 answer, _ = await asyncio.wait_for(asyncio.gather(
-                    ask_peer(f"ws://127.0.0.1:{port}/ws", "peer-test-token-123", "coach", "peer-chat", "Hello"),
+                    await_peer("first"),
                     forward_turn(),
                 ), timeout=20)
                 self.assertEqual(answer, "Hello coach")
@@ -101,8 +118,9 @@ class PeerTests(unittest.IsolatedAsyncioTestCase):
                     )], finish_reason="tool_calls"),
                     LLMResponse(content="I informed the user."),
                 ])
+                peer_outbox.enqueue("coach", "peer-chat", "Alert", "second")
                 answer, _ = await asyncio.wait_for(asyncio.gather(
-                    ask_peer(f"ws://127.0.0.1:{port}/ws", "peer-test-token-123", "coach", "peer-chat", "Alert"),
+                    await_peer("second"),
                     forward_turn(),
                 ), timeout=20)
                 self.assertEqual(answer, "I informed the user.")
@@ -132,6 +150,9 @@ class PeerTests(unittest.IsolatedAsyncioTestCase):
                         await asyncio.wait_for(client.wait_closed(), timeout=5)
                         self.assertEqual(client.close_code, 1008)
             finally:
+                if peer_worker is not None:
+                    peer_worker.cancel()
+                    await asyncio.gather(peer_worker, return_exceptions=True)
                 agent.stop()
                 await asyncio.wait_for(worker, timeout=10)
                 await agent.aclose()

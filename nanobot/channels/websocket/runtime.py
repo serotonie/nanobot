@@ -15,7 +15,7 @@ from typing import Any, Self, TypeGuard, cast
 from urllib.parse import urlsplit, urlunsplit
 from weakref import WeakSet
 
-from pydantic import Field, PrivateAttr, field_validator, model_validator
+from pydantic import ConfigDict, Field, PrivateAttr, field_validator, model_validator
 from websockets.asyncio.server import Server, ServerConnection, serve, unix_serve
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request as WsRequest
@@ -156,6 +156,8 @@ class TrustedProxyAuthConfig(Base):
 class WebSocketPeerConfig(Base):
     """A credential restricted to one client and conversation."""
 
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     client_id: str = Field(min_length=1, max_length=128)
     chat_id: str = Field(min_length=1, max_length=128)
     token: str = Field(min_length=16)
@@ -190,6 +192,8 @@ class WebSocketConfig(Base):
     - ``media`` field in outbound messages contains local filesystem paths; remote clients need a
       shared filesystem or an HTTP file server to access these files.
     """
+
+    model_config = ConfigDict(hide_input_in_errors=True)
 
     enabled: bool = True
     host: str = "127.0.0.1"

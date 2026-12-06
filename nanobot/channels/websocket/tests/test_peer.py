@@ -15,6 +15,23 @@ from nanobot.channels.websocket.peer import ask_peer
 
 
 class PeerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_invalid_peer_config_does_not_expose_tokens(self):
+        from pydantic import ValidationError
+
+        from nanobot.channels.websocket.runtime import WebSocketConfig
+
+        secret = "sensitive-test-token"
+        with self.assertRaises(ValidationError) as caught:
+            WebSocketConfig.model_validate({
+                "token": secret, "peers": [{"clientId": "coach", "chatId": "chat", "token": secret}],
+            })
+        self.assertNotIn(secret, str(caught.exception))
+        with self.assertRaises(ValidationError):
+            WebSocketConfig.model_validate({
+                "websocketRequiresToken": False,
+                "peers": [{"clientId": "coach", "chatId": "chat", "token": secret}],
+            })
+
     async def test_real_gateway_turn(self):
         from nanobot.agent.loop import AgentLoop
         from nanobot.agent.turn_delivery import TurnDeliveryFactory

@@ -35,7 +35,7 @@ class MailWebhookTests(unittest.IsolatedAsyncioTestCase):
         self.paths = patch("nanobot.config.paths.get_data_dir", return_value=self.root)
         self.paths.start()
         bus = MessageBus()
-        config = WebSocketConfig(port=0, token="test-secret")
+        config = WebSocketConfig(port=0, token_issue_secret="test-secret")
         workspace = self.root / "workspace"
         workspace.mkdir()
         gateway = build_gateway_services(

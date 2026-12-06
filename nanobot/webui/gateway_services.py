@@ -169,7 +169,10 @@ def build_gateway_services(
         tokens=tokens,
         media=media,
         uploads=uploads,
-        mail_webhook=MailWebhook(local_trigger_store, config.token, mail_webhook_check),
+        mail_webhook=MailWebhook(
+            local_trigger_store, config.token_issue_secret.strip() or config.token.strip(),
+            mail_webhook_check,
+        ),
         ingress=ingress,
         transcripts=transcripts,
         workspaces=workspaces,

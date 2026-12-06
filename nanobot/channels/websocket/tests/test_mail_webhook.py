@@ -5,7 +5,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from aiohttp import ClientSession
 
@@ -14,6 +14,7 @@ from nanobot.channels.websocket.mail_webhook import (
     MAIL_EVENT,
     MAIL_WEBHOOK_ENABLED,
     mail_webhook_token,
+    mcp_mailbox_check,
 )
 from nanobot.channels.websocket.runtime import WebSocketChannel, WebSocketConfig
 from nanobot.session.manager import SessionManager
@@ -104,6 +105,8 @@ class MailWebhookTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.status, 202)
             self.assertEqual(await response.json(), first)
         self.assertEqual(list(self.store.inbox_dir.glob("*.json")), [])
+        self.store.delete(self.trigger.id)
+        self.assertEqual(list((self.store.root / "receipts").glob("*.json")), [])
 
     async def test_invalid_identifiers_and_disabled_trigger_are_refused(self) -> None:
         self.payload["event"]["messageId"] = True
@@ -117,6 +120,28 @@ class MailWebhookTests(unittest.IsolatedAsyncioTestCase):
     def test_key_is_scoped_to_trigger(self) -> None:
         self.assertNotEqual(mail_webhook_token("test-secret", self.trigger.id),
                             mail_webhook_token("test-secret", "trg_other"))
+
+    async def test_folder_acl_checks_later_pages_without_reading_messages(self) -> None:
+        tool = Mock()
+        tool.execute = AsyncMock(side_effect=[
+            json.dumps({"mailboxes": [{"id": 4}], "hasMore": True, "nextOffset": 1}),
+            json.dumps({"mailboxes": [{"id": 2}], "hasMore": False, "nextOffset": None}),
+        ])
+        registry = Mock()
+        registry.get.return_value = tool
+        self.assertTrue(await mcp_mailbox_check(registry, 1, 2))
+        registry.get.assert_called_once_with("mcp_nextcloud_mail_list_mailboxes")
+        tool.execute.assert_any_await(account_id=1, limit=500, offset=1)
+
+    async def test_invalid_acl_pagination_fails_closed(self) -> None:
+        tool = Mock()
+        tool.execute = AsyncMock(return_value=json.dumps(
+            {"mailboxes": [], "hasMore": True, "nextOffset": 0},
+        ))
+        registry = Mock()
+        registry.get.return_value = tool
+        with self.assertRaisesRegex(RuntimeError, "pagination"):
+            await mcp_mailbox_check(registry, 1, 2)
 
 
 if __name__ == "__main__":

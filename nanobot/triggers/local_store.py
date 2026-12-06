@@ -389,7 +389,10 @@ class LocalTriggerStore:
         return True
 
     def _delete_delivery_files_for_trigger_unlocked(self, trigger_id: str) -> None:
-        for directory in (self.inbox_dir, self.processing_dir, self.failed_dir):
+        for directory in (self.inbox_dir, self.processing_dir, self.failed_dir,
+                          self.root / "receipts"):
+            if not directory.exists():
+                continue
             for path in directory.iterdir():
                 if not path.is_file():
                     continue

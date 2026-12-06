@@ -11,6 +11,7 @@ from typing import cast
 from aiohttp import web
 from loguru import logger
 
+from nanobot.agent.tools.registry import ToolRegistry, is_tool_error_result
 from nanobot.triggers.local_session_turns import LOCAL_TRIGGER_DURABLE_DELIVERY
 from nanobot.triggers.local_store import LocalTriggerStore
 
@@ -19,6 +20,37 @@ MAIL_WEBHOOK_ENABLED = "_nextcloud_mail_webhook"
 _PATH = re.compile(r"/api/triggers/(trg_[A-Za-z0-9]+)/nextcloud-mail")
 _MAX_BYTES = 65536
 MailboxCheck = Callable[[int, int], Awaitable[bool]]
+
+
+async def mcp_mailbox_check(tools: ToolRegistry, account_id: int, mailbox_id: int) -> bool:
+    tool = tools.get("mcp_nextcloud_mail_list_mailboxes")
+    if tool is None:
+        raise RuntimeError("Nextcloud folder tool is unavailable")
+    offset = 0
+    while True:
+        result = await tool.execute(account_id=account_id, limit=500, offset=offset)
+        if is_tool_error_result(result):
+            raise RuntimeError("Nextcloud folder access could not be verified")
+        raw: object = json.loads(result)
+        if not isinstance(raw, dict):
+            raise RuntimeError("Invalid Nextcloud folder response")
+        page = cast(dict[str, object], raw)
+        raw_folders = page.get("mailboxes")
+        if not isinstance(raw_folders, list):
+            raise RuntimeError("Invalid Nextcloud folders")
+        for raw_folder in cast(list[object], raw_folders):
+            if not isinstance(raw_folder, dict):
+                raise RuntimeError("Invalid Nextcloud folder")
+            folder = cast(dict[str, object], raw_folder)
+            if folder.get("id") == mailbox_id:
+                return True
+        if page.get("hasMore") is False:
+            return False
+        next_offset = page.get("nextOffset")
+        if (page.get("hasMore") is not True or not isinstance(next_offset, int)
+                or isinstance(next_offset, bool) or next_offset <= offset):
+            raise RuntimeError("Invalid Nextcloud folder pagination")
+        offset = next_offset
 
 
 def mail_webhook_token(secret: str, trigger_id: str) -> str:

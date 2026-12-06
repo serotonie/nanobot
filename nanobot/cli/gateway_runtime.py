@@ -757,31 +757,10 @@ def _run_claimed_gateway(
         )
 
     async def _mail_webhook_check(account_id: int, mailbox_id: int) -> bool:
-        import json
-
-        from nanobot.agent.tools.registry import is_tool_error_result
+        from nanobot.channels.websocket.mail_webhook import mcp_mailbox_check
 
         await mcp_provider.connect()
-        tool = tools.get("mcp_nextcloud_mail_list_messages")
-        if tool is None:
-            raise RuntimeError("Nextcloud message tool is unavailable")
-        result = await tool.execute(mailbox_id=mailbox_id, limit=1)
-        if is_tool_error_result(result):
-            raise RuntimeError("Nextcloud folder access could not be verified")
-        raw: object = json.loads(result)
-        if not isinstance(raw, dict):
-            raise RuntimeError("Invalid Nextcloud message response")
-        payload = cast(dict[str, object], raw)
-        raw_folders = payload.get("folders")
-        if not isinstance(raw_folders, list):
-            raise RuntimeError("Invalid Nextcloud folders")
-        for raw_folder in cast(list[object], raw_folders):
-            if not isinstance(raw_folder, dict):
-                raise RuntimeError("Invalid Nextcloud folder")
-            folder = cast(dict[str, object], raw_folder)
-            if folder.get("accountId") == account_id and folder.get("mailboxId") == mailbox_id:
-                return True
-        return False
+        return await mcp_mailbox_check(tools, account_id, mailbox_id)
 
     channels = ChannelManager(
         config,

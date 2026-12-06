@@ -153,6 +153,8 @@ def test_subagent_refuses_to_share_tool_search(tmp_path):
 
     with pytest.raises(ValueError, match="tool_search.*cannot be shared"):
         manager._validate_shared_tool_names(["tool_search"])
+    with pytest.raises(ValueError, match="must be a list"):
+        manager._validate_shared_tool_names("mcp_trainingpeaks_read")
 
 
 def test_subagent_does_not_override_disabled_subagent_tools(tmp_path):

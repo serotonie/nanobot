@@ -591,7 +591,7 @@ class SubagentManager:
             registry.register(tool)
         return registry
 
-    def _validate_shared_tool_names(self, names: list[str] | None) -> tuple[str, ...]:
+    def _validate_shared_tool_names(self, names: object) -> tuple[str, ...]:
         if names is None:
             return ()
         if not isinstance(names, list):
@@ -622,7 +622,7 @@ class SubagentManager:
         session_policy: SessionPolicy | None, shared_tool_names: list[str] | None,
     ) -> _SubagentTask:
         self.bus.admission.check()
-        shared_tool_names = self._validate_shared_tool_names(shared_tool_names)
+        validated_shared_tool_names = self._validate_shared_tool_names(shared_tool_names)
         if runtime is None:
             runtime = self._compat_spawn_runtime()
         if temperature is not None:
@@ -674,7 +674,7 @@ class SubagentManager:
             },
             origin_message_id=origin_message_id,
             workspace_scope=workspace_scope,
-            shared_tool_names=shared_tool_names,
+            shared_tool_names=validated_shared_tool_names,
             announce=announce,
         )
         self._tasks[task_id] = record

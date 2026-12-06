@@ -601,7 +601,7 @@ class SubagentManager:
         if self.parent_tool_registry is None:
             raise SubagentControlError("parent tools are unavailable for sharing")
         selected: list[str] = []
-        for name in names:
+        for name in cast(list[object], names):
             if not isinstance(name, str) or not name:
                 raise SubagentControlError("shared tool names must be non-empty strings")
             if name in {"subagent", "tool_search"}:

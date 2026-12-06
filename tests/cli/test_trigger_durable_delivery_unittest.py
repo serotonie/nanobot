@@ -3,7 +3,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from nanobot.agent.loop import AgentLoop
 from nanobot.bus.delivery import DELIVERY_RUN_META, DeliveryRequest
@@ -17,6 +17,24 @@ from nanobot.triggers.local_store import LocalTriggerStore
 
 
 class TriggerDurableDeliveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_peer_signal_remains_queued_during_long_outage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            outbox = DeliveryOutbox(Path(directory) / "outbox.sqlite3")
+            peer = OutboundMessage(
+                channel="signal", chat_id="private", content="important",
+                delivery=DeliveryRequest("peer:chat:turn", "websocket:chat", None),
+            )
+            ordinary = OutboundMessage(
+                channel="signal", chat_id="private", content="ordinary",
+                delivery=DeliveryRequest("cron:turn", "websocket:chat", None),
+            )
+            with patch("nanobot.channels.outbox.time.time", return_value=1000):
+                outbox.record(peer)
+                outbox.record(ordinary)
+            with patch("nanobot.channels.outbox.time.time", return_value=1000 + 7200):
+                restored = outbox.ready()
+            self.assertEqual([msg.content for msg in restored], ["important"])
+
     async def test_real_agent_turn_records_final_signal_response(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

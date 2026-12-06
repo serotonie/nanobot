@@ -6,7 +6,10 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import parse_qs, urlsplit
 
+import httpx
+from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
+from websockets.exceptions import InvalidStatus
 
 from nanobot.channels.websocket.peer import ask_peer
 
@@ -17,8 +20,9 @@ class PeerTests(unittest.IsolatedAsyncioTestCase):
         from nanobot.agent.turn_delivery import TurnDeliveryFactory
         from nanobot.bus.outbound_events import TurnEndEvent
         from nanobot.bus.queue import MessageBus
+        from nanobot.channels.outbox import DeliveryOutbox
         from nanobot.channels.websocket.runtime import WebSocketChannel, WebSocketConfig
-        from nanobot.providers.base import GenerationSettings, LLMResponse
+        from nanobot.providers.base import GenerationSettings, LLMResponse, ToolCallRequest
         from nanobot.session.manager import SessionManager
         from nanobot.session.webui_turns import WebuiTurnCoordinator, WebuiTurnRoutePolicy
         from nanobot.webui.gateway_services import build_gateway_services
@@ -26,11 +30,14 @@ class PeerTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             bus = MessageBus()
+            deliveries = DeliveryOutbox(root / "delivery" / "outbox.sqlite3")
+            bus.outbound_recorder = deliveries.record
             sessions = SessionManager(root)
             config = {
-                "enabled": True, "allowFrom": ["coach"], "host": "127.0.0.1",
-                "port": 0, "path": "/ws", "token": "test-token",
+                "enabled": True, "allowFrom": ["coach", "other"], "host": "127.0.0.1",
+                "port": 0, "path": "/ws", "token": "gateway-test-token",
                 "websocketRequiresToken": True,
+                "peers": [{"clientId": "coach", "chatId": "peer-chat", "token": "peer-test-token-123"}],
             }
             gateway = build_gateway_services(
                 config=WebSocketConfig.model_validate(config), bus=bus,
@@ -39,6 +46,7 @@ class PeerTests(unittest.IsolatedAsyncioTestCase):
                 runtime_surface="browser", runtime_capabilities_overrides=None,
             )
             channel = WebSocketChannel(config, bus, gateway=gateway)
+            channel.webui_dispatch_message = AsyncMock(wraps=channel.webui_dispatch_message)
             provider = MagicMock(aclose=AsyncMock())
             provider.get_default_model.return_value = "test-model"
             provider.generation = GenerationSettings(max_tokens=100)
@@ -64,7 +72,8 @@ class PeerTests(unittest.IsolatedAsyncioTestCase):
             async def forward_turn():
                 while True:
                     outgoing = await bus.consume_outbound()
-                    await channel.send(outgoing)
+                    if outgoing.channel == "websocket":
+                        await channel.send(outgoing)
                     if isinstance(outgoing.event, TurnEndEvent):
                         return
 
@@ -77,10 +86,51 @@ class PeerTests(unittest.IsolatedAsyncioTestCase):
                         await asyncio.sleep(0.01)
                 port = channel._server.sockets[0].getsockname()[1]
                 answer, _ = await asyncio.wait_for(asyncio.gather(
-                    ask_peer(f"ws://127.0.0.1:{port}/ws", "test-token", "coach", "peer-chat", "Hello"),
+                    ask_peer(f"ws://127.0.0.1:{port}/ws", "peer-test-token-123", "coach", "peer-chat", "Hello"),
                     forward_turn(),
                 ), timeout=20)
                 self.assertEqual(answer, "Hello coach")
+                metadata = channel.webui_dispatch_message.await_args.kwargs["metadata"]
+                self.assertTrue(metadata["_delivery_run_id"].startswith("peer:peer-chat:"))
+                self.assertFalse(any(item.channel == "signal" for item in deliveries.ready()))
+                provider.chat_stream_with_retry = AsyncMock(side_effect=[
+                    LLMResponse(content=None, tool_calls=[ToolCallRequest(
+                        id="alert", name="message", arguments={
+                            "channel": "signal", "chat_id": "private", "content": "Important update",
+                        },
+                    )], finish_reason="tool_calls"),
+                    LLMResponse(content="I informed the user."),
+                ])
+                answer, _ = await asyncio.wait_for(asyncio.gather(
+                    ask_peer(f"ws://127.0.0.1:{port}/ws", "peer-test-token-123", "coach", "peer-chat", "Alert"),
+                    forward_turn(),
+                ), timeout=20)
+                self.assertEqual(answer, "I informed the user.")
+                alerts = [item for item in deliveries.ready() if item.channel == "signal"]
+                self.assertEqual([item.content for item in alerts], ["Important update"])
+                async with httpx.AsyncClient(trust_env=False) as http:
+                    response = await http.get(
+                        f"http://127.0.0.1:{port}/api/sessions",
+                        headers={"Authorization": "Bearer peer-test-token-123"},
+                    )
+                    self.assertEqual(response.status_code, 401)
+                with self.assertRaises(InvalidStatus):
+                    async with connect(f"ws://127.0.0.1:{port}/ws?client_id=other&token=peer-test-token-123"):
+                        pass
+                for payload in (
+                    {"type": "attach", "chat_id": "another-chat"},
+                    {"type": "message", "chat_id": "peer-chat", "webui": True,
+                     "turn_id": "x", "content": "/restart"},
+                    {"type": "message", "chat_id": "peer-chat", "webui": True,
+                     "turn_id": "x", "content": "hello", "user_shell": True},
+                    {"type": "read_session", "chat_id": "peer-chat"},
+                ):
+                    async with connect(f"ws://127.0.0.1:{port}/ws?client_id=coach&token=peer-test-token-123") as client:
+                        ready = json.loads(await client.recv())
+                        self.assertNotIn("upload", ready)
+                        await client.send(json.dumps(payload))
+                        await asyncio.wait_for(client.wait_closed(), timeout=5)
+                        self.assertEqual(client.close_code, 1008)
             finally:
                 agent.stop()
                 await asyncio.wait_for(worker, timeout=10)

@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 DELIVERY_RUN_META = "_delivery_run_id"
+PEER_DELIVERY_RUN_PREFIX = "peer:"
 
 
 class ChannelNotReadyError(RuntimeError):

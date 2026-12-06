@@ -1041,6 +1041,20 @@ def _run_claimed_gateway(
                     _health_server(config.gateway.host, port),
                     name="nanobot-health-server",
                 ))
+            if peer_outbox_path := os.environ.get("NANOBOT_PEER_OUTBOX"):
+                from nanobot.channels.websocket.peer_outbox import PeerOutbox, run_peer_outbox
+
+                peer_url = os.environ.get("NANOBOT_PEER_URL", "")
+                peer_token_file = os.environ.get("NANOBOT_PEER_TOKEN_FILE", "")
+                if not peer_url or not peer_token_file:
+                    raise ValueError("Peer outbox requires NANOBOT_PEER_URL and NANOBOT_PEER_TOKEN_FILE")
+                tasks.append(asyncio.create_task(
+                    run_peer_outbox(
+                        PeerOutbox(Path(peer_outbox_path)), url=peer_url,
+                        token_file=Path(peer_token_file), admission=bus.admission,
+                    ),
+                    name="nanobot-peer-outbox",
+                ))
             if os.environ.get("NANOBOT_MEAL_PLAN_API") == "1":
                 from nanobot.gateway.meal_plan_api import serve
 

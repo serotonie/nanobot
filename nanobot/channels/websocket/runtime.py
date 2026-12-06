@@ -153,6 +153,22 @@ class TrustedProxyAuthConfig(Base):
         return self
 
 
+class WebSocketPeerConfig(Base):
+    """A credential restricted to one client and conversation."""
+
+    client_id: str = Field(min_length=1, max_length=128)
+    chat_id: str = Field(min_length=1, max_length=128)
+    token: str = Field(min_length=16)
+
+    @model_validator(mode="after")
+    def validate_peer(self) -> Self:
+        if self.client_id != self.client_id.strip() or not is_valid_webui_chat_id(self.chat_id):
+            raise ValueError("Invalid peer client or conversation ID")
+        if self.token != self.token.strip() or "${" in self.token:
+            raise ValueError("Invalid or unresolved peer token")
+        return self
+
+
 class WebSocketConfig(Base):
     """WebSocket server channel configuration.
 
@@ -182,6 +198,7 @@ class WebSocketConfig(Base):
     path: str = "/"
     public_ws_url: str = ""
     token: str = ""
+    peers: list[WebSocketPeerConfig] = Field(default_factory=list)
     token_issue_path: str = ""
     token_issue_secret: str = ""
     trusted_proxy_auth: TrustedProxyAuthConfig | None = None
@@ -262,6 +279,18 @@ class WebSocketConfig(Base):
         return self
 
     @model_validator(mode="after")
+    def validate_peers(self) -> Self:
+        if self.peers and not self.websocket_requires_token:
+            raise ValueError("Peer credentials require websocket authentication")
+        pairs = [(peer.client_id, peer.chat_id) for peer in self.peers]
+        tokens = [peer.token for peer in self.peers]
+        if len(set(pairs)) != len(pairs) or len(set(tokens)) != len(tokens):
+            raise ValueError("Peer identities and tokens must be unique")
+        if any(token in {self.token.strip(), self.token_issue_secret.strip()} for token in tokens):
+            raise ValueError("Peer tokens must differ from gateway tokens")
+        return self
+
+    @model_validator(mode="after")
     def wildcard_host_requires_auth(self) -> Self:
         if self.host not in ("0.0.0.0", "::"):
             return self
@@ -291,6 +320,24 @@ def _parse_inbound_payload(raw: str) -> str | None:
             return None
         return None
     return text
+
+
+def _peer_envelope_allowed(envelope: dict[str, Any] | None, chat_id: str) -> bool:
+    if envelope is None or envelope.get("chat_id") != chat_id:
+        return False
+    kind = envelope.get("type")
+    if kind == "attach":
+        return set(envelope) <= {"type", "chat_id"}
+    if kind != "message" or set(envelope) - {"type", "chat_id", "turn_id", "content", "webui"}:
+        return False
+    content = envelope.get("content")
+    turn_id = envelope.get("turn_id")
+    return (
+        envelope.get("webui") is True
+        and isinstance(content, str) and bool(content.strip())
+        and not content.lstrip().startswith(("/", "!"))
+        and isinstance(turn_id, str) and 1 <= len(turn_id) <= 128
+    )
 
 
 def _is_valid_chat_id(value: Any) -> TypeGuard[str]:  # pyright: ignore[reportUnusedFunction]
@@ -812,6 +859,9 @@ class WebSocketChannel(BaseChannel):
             client_id = client_id[:128]
 
         default_chat_id = str(uuid.uuid4())
+        peer_chat_id = self.gateway.endpoint.peer_connections.get(connection)
+        if peer_chat_id is not None:
+            default_chat_id = peer_chat_id
         from nanobot.webui.client_contract import gateway_identity
 
         try:
@@ -822,7 +872,7 @@ class WebSocketChannel(BaseChannel):
                         "chat_id": default_chat_id,
                         "client_id": client_id,
                         **({"upload": self._uploads.issue(connection)}
-                           if self.is_allowed(client_id) else {}),
+                           if peer_chat_id is None and self.is_allowed(client_id) else {}),
                         **({"terminal": gateway_identity(self.gateway.tokens.instance_id)}
                            if _query_first(query, "terminal_protocol") == "1" else {}),
                     },
@@ -843,6 +893,13 @@ class WebSocketChannel(BaseChannel):
                         continue
 
                 envelope = _parse_envelope(raw)
+                if peer_chat_id is not None:
+                    if not _peer_envelope_allowed(envelope, peer_chat_id):
+                        await connection.close(code=1008, reason="Peer operation not allowed")
+                        return
+                    assert envelope is not None
+                    await self._dispatch_envelope(connection, client_id, envelope)
+                    continue
                 if envelope is not None:
                     await self._dispatch_envelope(connection, client_id, envelope)
                     continue

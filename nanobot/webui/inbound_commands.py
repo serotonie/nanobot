@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Protocol, cast
 from loguru import logger
 from websockets.asyncio.server import ServerConnection
 
+from nanobot.bus.delivery import DELIVERY_RUN_META, PEER_DELIVERY_RUN_PREFIX
 from nanobot.bus.events import (
     INBOUND_META_LOCAL_MEDIA,
     INBOUND_META_MODEL_OPTIONS,
@@ -751,6 +752,8 @@ class WebUICommandRouter:
         metadata: dict[str, Any] = {
             "remote": getattr(connection, "remote_address", None)
         }
+        if connection in self.gateway.endpoint.peer_connections and turn_id is not None:
+            metadata[DELIVERY_RUN_META] = f"{PEER_DELIVERY_RUN_PREFIX}{chat_id}:{turn_id}"
         if envelope.get("webui") is True:
             metadata["webui"] = True
             metadata.update(self._transcripts.client_turn_metadata(envelope.get("turn_id")))

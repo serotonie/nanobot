@@ -8,6 +8,7 @@ import json
 import os
 import sys
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -63,6 +64,7 @@ async def receive_response(socket: ClientConnection, chat_id: str, turn_id: str)
 
 async def ask_peer(
     url: str, token: str, client_id: str, chat_id: str, message: str, *, timeout: float = 600,
+    before_send: Callable[[], None] | None = None,
 ) -> str:
     if not all(value.strip() for value in (url, token, client_id, chat_id, message)):
         raise ValueError("Peer URL, token, client ID, chat ID and message are required")
@@ -80,6 +82,8 @@ async def ask_peer(
         if ready.get("event") != "ready":
             raise RuntimeError("Peer did not send a ready event")
         await socket.send(json.dumps({"type": "attach", "chat_id": chat_id}))
+        if before_send is not None:
+            before_send()
         await socket.send(json.dumps({
             "type": "message",
             "chat_id": chat_id,

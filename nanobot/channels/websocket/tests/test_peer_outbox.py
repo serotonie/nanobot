@@ -12,7 +12,11 @@ from websockets.asyncio.server import serve
 from nanobot.bus.delivery import DeliveryRequest
 from nanobot.bus.events import OutboundMessage
 from nanobot.bus.outbound_events import ProgressEvent, StreamedResponseEvent
-from nanobot.channels.websocket.peer_outbox import PeerAutomationForwarder, PeerOutbox, run_peer_outbox
+from nanobot.channels.websocket.peer_outbox import (
+    PeerAutomationForwarder,
+    PeerOutbox,
+    run_peer_outbox,
+)
 from nanobot.cron.session_turns import CRON_TRIGGER_META
 from nanobot.runtime_admission import RuntimeAdmission
 

@@ -97,6 +97,7 @@ class _SubagentTask:
     origin: _SubagentOrigin
     origin_message_id: str | None = None
     workspace_scope: WorkspaceScope | None = None
+    shared_tool_names: tuple[str, ...] = ()
     announce: bool = True
     begun: bool = False
     suppress_notice: bool = False
@@ -222,6 +223,7 @@ class SubagentManager:
         consolidator: Consolidator,
         network_config: NetworkConfig | None = None,
         session_manager: SessionManager | None = None,
+        parent_tool_registry: ToolRegistry | None = None,
     ):
         if cast(object, consolidator) is None:
             raise TypeError("SubagentManager requires a consolidator")
@@ -268,6 +270,7 @@ class SubagentManager:
             else defaults.max_concurrent_subagents
         )
         self.consolidator = consolidator
+        self.parent_tool_registry = parent_tool_registry
         self._run_slots = asyncio.Semaphore(self.max_concurrent_subagents)
         self.runner = AgentRunner()
         self._exec_session_manager = ExecSessionManager()
@@ -560,6 +563,7 @@ class SubagentManager:
         *,
         tools_config: ToolsConfig | None = None,
         exec_manager: ExecSessionManager | None = None,
+        shared_tool_names: tuple[str, ...] = (),
     ) -> ToolRegistry:
         root = self.workspace
         registry = ToolRegistry()
@@ -576,16 +580,49 @@ class SubagentManager:
             ),
         )
         ToolLoader().load(ctx, registry, scope="subagent")
+        for name in shared_tool_names:
+            tool = self.parent_tool_registry.get(name) if self.parent_tool_registry is not None else None
+            if tool is None:
+                raise RuntimeError(f"Selected shared tool '{name}' is no longer registered")
+            if registry.has(name):
+                continue
+            if "subagent" in getattr(type(tool), "_scopes", {"core"}):
+                raise RuntimeError(f"Selected tool '{name}' is not enabled for subagents")
+            registry.register(tool)
         return registry
+
+    def _validate_shared_tool_names(self, names: object) -> tuple[str, ...]:
+        if names is None:
+            return ()
+        if not isinstance(names, list):
+            raise SubagentControlError("shared tool names must be a list")
+        if not names:
+            return ()
+        if self.parent_tool_registry is None:
+            raise SubagentControlError("parent tools are unavailable for sharing")
+        selected: list[str] = []
+        for name in cast(list[object], names):
+            if not isinstance(name, str) or not name:
+                raise SubagentControlError("shared tool names must be non-empty strings")
+            if name in {"subagent", "tool_search"}:
+                raise SubagentControlError(
+                    f"'{name}' cannot be shared with a subagent; share specific tool names instead"
+                )
+            if not self.parent_tool_registry.has(name):
+                raise SubagentControlError(f"parent tool '{name}' is not available")
+            if name not in selected:
+                selected.append(name)
+        return tuple(selected)
 
     async def _create_task(
         self, task: str, label: str | None, origin_channel: str, origin_chat_id: str,
         session_key: str | None, origin_message_id: str | None,
         temperature: float | None, workspace_scope: WorkspaceScope | None,
         runtime: LLMRuntime | None, *, announce: bool, origin_turn_id: str | None,
-        session_policy: SessionPolicy | None,
+        session_policy: SessionPolicy | None, shared_tool_names: list[str] | None,
     ) -> _SubagentTask:
         self.bus.admission.check()
+        validated_shared_tool_names = self._validate_shared_tool_names(shared_tool_names)
         if runtime is None:
             runtime = self._compat_spawn_runtime()
         if temperature is not None:
@@ -637,6 +674,7 @@ class SubagentManager:
             },
             origin_message_id=origin_message_id,
             workspace_scope=workspace_scope,
+            shared_tool_names=validated_shared_tool_names,
             announce=announce,
         )
         self._tasks[task_id] = record
@@ -663,13 +701,14 @@ class SubagentManager:
         runtime: LLMRuntime | None = None,
         origin_turn_id: str | None = None,
         session_policy: SessionPolicy | None = None,
+        shared_tool_names: list[str] | None = None,
     ) -> str:
         """Start background work and route its terminal result to the parent."""
         try:
             record = await self._create_task(
                 task, label, origin_channel, origin_chat_id, session_key,
                 origin_message_id, temperature, workspace_scope, runtime, announce=True, origin_turn_id=origin_turn_id,
-                session_policy=session_policy,
+                session_policy=session_policy, shared_tool_names=shared_tool_names,
             )
         except SubagentControlError as exc:
             return ToolResult.error(f"Error: {exc}")
@@ -691,13 +730,14 @@ class SubagentManager:
         runtime: LLMRuntime | None = None,
         origin_turn_id: str | None = None,
         session_policy: SessionPolicy | None = None,
+        shared_tool_names: list[str] | None = None,
     ) -> str:
         """Wait for the same task lifecycle without a background notice."""
         try:
             record = await self._create_task(
                 task, label, origin_channel, origin_chat_id, session_key,
                 origin_message_id, temperature, workspace_scope, runtime, announce=False, origin_turn_id=origin_turn_id,
-                session_policy=session_policy,
+                session_policy=session_policy, shared_tool_names=shared_tool_names,
             )
         except SubagentControlError as exc:
             return ToolResult.error(f"Error: {exc}")
@@ -812,7 +852,11 @@ class SubagentManager:
             cfg = self._subagent_tools_config()
             cfg.restrict_to_workspace = workspace_scope.restrict_to_workspace
         # Construct from the agent workspace; the bound scope below supplies the project cwd.
-        tools = self._build_tools(tools_config=cfg, exec_manager=record.exec_manager)
+        tools = self._build_tools(
+            tools_config=cfg,
+            exec_manager=record.exec_manager,
+            shared_tool_names=record.shared_tool_names,
+        )
         system_prompt = self._build_subagent_prompt(workspace=root)
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": system_prompt},

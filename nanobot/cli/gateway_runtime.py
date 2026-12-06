@@ -756,6 +756,12 @@ def _run_claimed_gateway(
             registry=tools,
         )
 
+    async def _mail_webhook_check(account_id: int, mailbox_id: int) -> bool:
+        from nanobot.channels.websocket.mail_webhook import mcp_mailbox_check
+
+        await mcp_provider.connect()
+        return await mcp_mailbox_check(tools, account_id, mailbox_id)
+
     channels = ChannelManager(
         config,
         bus,
@@ -771,6 +777,7 @@ def _run_claimed_gateway(
         webui_runtime_capabilities=webui_runtime_capabilities,
         webui_mcp_runtime_status=mcp_provider.runtime_status,
         webui_mcp_reload=mcp_provider.reload,
+        mail_webhook_check=_mail_webhook_check,
         webui_image_generation_reload=_webui_image_generation_reload,
         webui_skill_state_action=_webui_skill_state_action,
         webui_recovery_action=recovery.handle_action,

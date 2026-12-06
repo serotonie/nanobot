@@ -9,25 +9,31 @@ import os
 import sys
 import uuid
 from pathlib import Path
+from typing import cast
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import WebSocketException
 
 
+def _decode_event(raw: str | bytes) -> dict[str, object]:
+    value: object = json.loads(raw)
+    if not isinstance(value, dict):
+        raise ValueError("Invalid peer event")
+    return cast(dict[str, object], value)
+
+
 async def receive_response(socket: ClientConnection, chat_id: str, turn_id: str) -> str:
     parts: list[str] = []
     streams: dict[str, int] = {}
     async for raw in socket:
-        event = json.loads(raw)
-        if not isinstance(event, dict):
-            raise ValueError("Invalid peer event")
+        event = _decode_event(raw)
         if event.get("event") == "error" and event.get("turn_id") in (None, turn_id):
             raise RuntimeError(f"Peer rejected request: {event.get('detail', 'unknown error')}")
         if event.get("chat_id") != chat_id or event.get("turn_id") != turn_id:
             continue
         kind = event.get("event")
-        if kind in {"delta", "stream_end"}:
+        if kind == "delta" or kind == "stream_end":
             stream_id = event.get("stream_id", "")
             text = event.get("text")
             if not isinstance(stream_id, str):
@@ -70,8 +76,8 @@ async def ask_peer(
     uri = urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(query), ""))
     turn_id = uuid.uuid4().hex
     async with connect(uri, open_timeout=10, close_timeout=5) as socket:
-        ready = json.loads(await asyncio.wait_for(socket.recv(), timeout=10))
-        if not isinstance(ready, dict) or ready.get("event") != "ready":
+        ready = _decode_event(await asyncio.wait_for(socket.recv(), timeout=10))
+        if ready.get("event") != "ready":
             raise RuntimeError("Peer did not send a ready event")
         await socket.send(json.dumps({"type": "attach", "chat_id": chat_id}))
         await socket.send(json.dumps({

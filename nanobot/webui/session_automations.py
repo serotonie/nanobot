@@ -151,6 +151,7 @@ def _serialize_job(
         "id": job.id,
         "name": job.name,
         "enabled": job.enabled,
+        "allow_silent_completion": job.payload.allow_silent_completion,
         "schedule": {
             "kind": job.schedule.kind,
             "at_ms": job.schedule.at_ms,
@@ -210,6 +211,7 @@ def _serialize_trigger(
         "id": trigger.id,
         "name": trigger.name,
         "enabled": trigger.enabled,
+        "allow_silent_completion": trigger.allow_silent_completion,
         "kind": "local_trigger",
         "schedule": {
             "kind": "local",

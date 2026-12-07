@@ -6,6 +6,11 @@ import time
 import uuid
 from typing import Any, Protocol
 
+from nanobot.agent.automation_turns import (
+    SILENT_COMPLETION_META,
+    AutomationTurnError,
+    silent_completion_prompt,
+)
 from nanobot.bus.delivery import DELIVERY_RUN_META
 from nanobot.bus.events import InboundMessage, OutboundMessage
 from nanobot.cron.session_delivery import origin_delivery_context
@@ -74,7 +79,10 @@ async def run_bound_cron_job(
         "agent/cron_reminder.md",
         strip=True,
         message=job.payload.message,
+        allow_silent_completion=job.payload.allow_silent_completion,
     )
+    if job.payload.allow_silent_completion:
+        prompt = silent_completion_prompt(prompt)
     prompt_ref = _cron_prompt_ref(prompt)
     run_id = f"{job.id}:{int(time.time() * 1000)}:{uuid.uuid4().hex[:8]}"
     channel, chat_id, metadata = _bound_session_delivery_context(
@@ -93,6 +101,7 @@ async def run_bound_cron_job(
     }
     metadata[CRON_DEFER_UNTIL_IDLE_META] = True
     metadata[DELIVERY_RUN_META] = run_id
+    metadata.pop(SILENT_COMPLETION_META, None)
     run_record_base: dict[str, Any] = {
         "job_id": job.id,
         "job_name": job.name,
@@ -119,8 +128,13 @@ async def run_bound_cron_job(
                 content=prompt,
                 metadata=metadata,
                 session_key_override=session_key,
+                allow_silent_completion=job.payload.allow_silent_completion,
             )
         )
+        if job.payload.allow_silent_completion and (
+            resp is None or resp.metadata.get("_stop_reason") != "completed"
+        ):
+            raise AutomationTurnError("agent turn did not complete successfully")
     except (Exception, asyncio.CancelledError) as exc:
         error_text = str(exc) or exc.__class__.__name__
         cron.write_run_record(
@@ -139,6 +153,8 @@ async def run_bound_cron_job(
             **run_record_base,
             "status": "ok",
             "response": response,
+            **({"silent": True} if job.payload.allow_silent_completion and resp
+               and resp.metadata.get(SILENT_COMPLETION_META) is True else {}),
         },
     )
     return CronRunResult(run_id=run_id, response=response)

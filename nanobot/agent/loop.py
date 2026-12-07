@@ -20,6 +20,7 @@ from loguru import logger
 from nanobot.agent import context as agent_context
 from nanobot.agent import model_presets as preset_helpers
 from nanobot.agent.autocompact import AutoCompact
+from nanobot.agent.automation_turns import SILENT_COMPLETION_META, SILENT_COMPLETION_TOKEN
 from nanobot.agent.context import ContextBuilder, PersistedPromptContextResolver, TranscriptInput
 from nanobot.agent.cron_turns import CronTurnCoordinator
 from nanobot.agent.execution_policy import ExecutionControlError, ExecutionPolicy, ExecutionScope
@@ -174,6 +175,7 @@ class TurnContext:
 
     outbound: OutboundMessage | None = None
     suppress_response: bool = False
+    silent_completion: bool = False
 
     events: EventSink = NO_EVENTS
     streaming: bool = False
@@ -1124,8 +1126,20 @@ class AgentLoop:
             row[PENDING_FOLLOWUP_ID_KEY] = followup_id
         return row
 
-    async def _checkpoint_turn(self, session: Session, payload: AgentCheckpoint) -> None:
+    async def _checkpoint_turn(
+        self, session: Session, payload: AgentCheckpoint, *, allow_silent_completion: bool = False,
+    ) -> None:
         public_payload: dict[str, Any] = dict(payload)
+        assistant = payload.get("assistant_message")
+        if (
+            allow_silent_completion and payload["phase"] == "final_response"
+            and assistant is not None
+            and isinstance(assistant.get("content"), str)
+            and assistant["content"].strip() == SILENT_COMPLETION_TOKEN
+        ):
+            public_payload["assistant_message"] = {
+                **assistant, HIDDEN_HISTORY_META: {"kind": "silent_completion"},
+            }
         preceding = Session(key=session.key, policy=session.policy)
         await shield_and_drain(asyncio.to_thread(
             self._save_turn, preceding, payload["preceding_messages"], skip=0,
@@ -1167,6 +1181,9 @@ class AgentLoop:
     ) -> AgentRunResult:
         self._sync_subagent_runtime_limits()
 
+        allow_injections = not response_optional and not (
+            initial_message and initial_message.allow_silent_completion
+        )
         ephemeral = ephemeral or (session is not None and not session.policy.persist)
         # Detached SDK turns can share a durable key without owning that session.
         retain_session_state = (
@@ -1303,7 +1320,10 @@ class AgentLoop:
                 session_key=session.key if session else None,
                 provider_retry_mode=self.provider_retry_mode,
                 checkpoint_callback=(
-                    partial(self._checkpoint_turn, session)
+                    partial(
+                        self._checkpoint_turn, session,
+                        allow_silent_completion=bool(initial_message and initial_message.allow_silent_completion),
+                    )
                     if session is not None and retain_session_state else None
                 ),
                 consolidate_history=partial(
@@ -1321,15 +1341,16 @@ class AgentLoop:
                     persist=session is not None and not ephemeral,
                 ),
                 injection_callback=(
-                    pending_inputs.drain if pending_inputs is not None and not response_optional else None
+                    pending_inputs.drain
+                    if pending_inputs is not None and allow_injections else None
                 ),
                 terminal_injection_callback=(
                     pending_inputs.wait_at_terminal
-                    if pending_inputs is not None and not response_optional else None
+                    if pending_inputs is not None and allow_injections else None
                 ),
                 continuation_callback=(
                     execution_scope.continuation_prompt
-                    if execution_scope is not None and not response_optional
+                    if execution_scope is not None and allow_injections
                     else None
                 ),
                 response_optional=response_optional,
@@ -1633,7 +1654,12 @@ class AgentLoop:
                         pending_queue=pending,
                         delivery=delivery,
                     )
-                    await delivery.complete(response, publish_completion=True)
+                    silent = (
+                        msg.allow_silent_completion
+                        and response is not None
+                        and response.metadata.get(SILENT_COMPLETION_META) is True
+                    )
+                    await delivery.complete(None if silent else response, publish_completion=True)
                     for coordinator in self._automation_turn_coordinators:
                         coordinator.complete(msg, response=response)
                 except asyncio.CancelledError as exc:
@@ -1873,7 +1899,7 @@ class AgentLoop:
                 on_stream=on_stream,
                 on_stream_end=on_stream_end,
             ),
-            streaming=on_stream is not None or delivery.streaming,
+            streaming=(on_stream is not None or delivery.streaming) and not msg.allow_silent_completion,
             on_runtime_admitted=on_runtime_admitted,
             pending_queue=pending_queue,
             ephemeral=ephemeral,
@@ -2293,6 +2319,17 @@ class AgentLoop:
         ctx.provider_compaction_applied = result.provider_compaction_applied
         ctx.stop_reason = result.stop_reason
         ctx.failure_error_kind = result.failure_error_kind
+        if (
+            ctx.msg.allow_silent_completion
+            and result.stop_reason == "completed"
+            and result.final_content is not None
+            and result.final_content.strip() == SILENT_COMPLETION_TOKEN
+        ):
+            ctx.silent_completion = True
+            for message in reversed(ctx.all_messages):
+                if message.get("role") == "assistant" and message.get("content") == result.final_content:
+                    message[HIDDEN_HISTORY_META] = {"kind": "silent_completion"}
+                    break
         if result.stop_reason == "no_response":
             ctx.suppress_response = True
         if (
@@ -2365,6 +2402,14 @@ class AgentLoop:
             ctx.stop_reason,
             failure_error_kind=ctx.failure_error_kind,
         )
+        if ctx.silent_completion:
+            ctx.outbound = OutboundMessage(
+                channel=ctx.delivery.route.channel,
+                chat_id=ctx.delivery.route.chat_id,
+                content="",
+                metadata={SILENT_COMPLETION_META: True, "_stop_reason": "completed"},
+            )
+            return
         if ctx.suppress_response:
             ctx.outbound = None
             return
@@ -2384,7 +2429,8 @@ class AgentLoop:
             turn_latency_ms=ctx.turn_latency_ms,
         )
         if ctx.outbound is not None and (
-            ctx.ephemeral or ctx.msg.metadata.get(LOCAL_TRIGGER_DURABLE_DELIVERY) is True
+            ctx.ephemeral or ctx.msg.allow_silent_completion
+            or ctx.msg.metadata.get(LOCAL_TRIGGER_DURABLE_DELIVERY) is True
         ):
             ctx.outbound.metadata["_stop_reason"] = ctx.stop_reason
 

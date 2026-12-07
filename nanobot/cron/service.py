@@ -421,6 +421,7 @@ class CronService:
                         "originChatId": j.payload.origin_chat_id,
                         "originMetadata": j.payload.origin_metadata,
                         "bindingVersion": j.payload.binding_version,
+                        "allowSilentCompletion": j.payload.allow_silent_completion,
                     },
                     "state": {
                         "nextRunAtMs": j.state.next_run_at_ms,
@@ -738,6 +739,7 @@ class CronService:
         origin_channel: str | None = None,
         origin_chat_id: str | None = None,
         origin_metadata: dict[str, Any] | None = None,
+        allow_silent_completion: bool = False,
     ) -> CronJob:
         """Add a new job."""
         _validate_schedule_for_add(schedule)
@@ -759,6 +761,7 @@ class CronService:
                 origin_channel=origin_channel,
                 origin_chat_id=origin_chat_id,
                 origin_metadata=origin_metadata or {},
+                allow_silent_completion=allow_silent_completion,
             ),
             state=CronJobState(next_run_at_ms=_compute_next_run(schedule, now)),
             created_at_ms=now,
@@ -866,6 +869,7 @@ class CronService:
         channel: str | None | EllipsisType = ...,
         to: str | None | EllipsisType = ...,
         delete_after_run: bool | None = None,
+        allow_silent_completion: bool | None = None,
     ) -> CronJob | Literal["not_found", "protected"]:
         """Update mutable fields of an existing job. System jobs cannot be updated.
 
@@ -889,6 +893,8 @@ class CronService:
             job.name = name
         if message is not None:
             job.payload.message = message
+        if allow_silent_completion is not None:
+            job.payload.allow_silent_completion = allow_silent_completion
         if deliver is not None:
             job.payload.deliver = deliver
         if channel is not ...:

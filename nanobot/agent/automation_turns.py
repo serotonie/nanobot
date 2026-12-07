@@ -5,6 +5,19 @@ from collections.abc import Awaitable, Callable, Iterable
 
 from nanobot.bus.events import InboundMessage, OutboundMessage
 
+SILENT_COMPLETION_META = "_silent_completion"
+SILENT_COMPLETION_TOKEN = "NO_REPLY"
+
+
+def silent_completion_prompt(content: str) -> str:
+    return (
+        content + "\n\n[Automation completion instructions]\n"
+        "If no message to the user is needed, finish with exactly "
+        f"{SILENT_COMPLETION_TOKEN} and nothing else. Otherwise reply normally. "
+        "Do not use this token to hide an error or an incomplete task."
+        "\n[/Automation completion instructions]"
+    )
+
 
 class AutomationTurnError(RuntimeError):
     """Raised when an automation turn reaches the agent and finishes with an error."""

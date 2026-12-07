@@ -284,7 +284,7 @@ async def test_trigger_delivers_to_its_saved_session(tmp_path: Path) -> None:
         session_key="unified:default",
     )
     store.enqueue(trigger.id, "Process this delivery")
-    submit_turn = AsyncMock()
+    submit_turn = AsyncMock(return_value=None)
 
     task = asyncio.create_task(run_local_trigger_queue(
         store=store, submit_turn=submit_turn, is_channel_enabled=_channel_is_enabled,

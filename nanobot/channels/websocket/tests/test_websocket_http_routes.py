@@ -3131,6 +3131,24 @@ async def test_webui_automations_route_manages_local_triggers(
         assert stored is not None
         assert stored.name == "Release review"
 
+        silent = await _webui_mutate(
+            channel,
+            "automation.update",
+            {"id": trigger.id, "values": {"allow_silent_completion": True}},
+        )
+        assert silent.status_code == 200
+        stored = trigger_store.get(trigger.id)
+        assert stored is not None
+        assert stored.allow_silent_completion is True
+        assert next(job for job in silent.result["jobs"] if job["id"] == trigger.id)["allow_silent_completion"]
+
+        invalid_silent = await _webui_mutate(
+            channel,
+            "automation.update",
+            {"id": trigger.id, "values": {"allow_silent_completion": "true"}},
+        )
+        assert invalid_silent.status_code == 400
+
         bad_update = await _webui_mutate(
             channel,
             "automation.update",

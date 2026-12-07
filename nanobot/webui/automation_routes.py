@@ -359,6 +359,11 @@ def _parse_automation_update(
         if not message:
             return "message cannot be empty"
         update["message"] = message
+    if "allow_silent_completion" in values:
+        value = values["allow_silent_completion"]
+        if not isinstance(value, bool):
+            return "allow_silent_completion must be a boolean"
+        update["allow_silent_completion"] = value
     if "schedule" in values:
         raw_schedule = values.get("schedule")
         if not isinstance(raw_schedule, dict):
@@ -386,9 +391,14 @@ def _parse_local_trigger_update(values: dict[str, Any]) -> dict[str, Any] | str:
         if not name:
             return "name cannot be empty"
         update["name"] = name
+    if "allow_silent_completion" in values:
+        value = values["allow_silent_completion"]
+        if not isinstance(value, bool):
+            return "allow_silent_completion must be a boolean"
+        update["allow_silent_completion"] = value
     forbidden = [key for key in ("message", "schedule") if key in values]
     if forbidden:
-        return "local trigger updates only support name"
+        return "local trigger updates only support name and allow_silent_completion"
     return update
 
 

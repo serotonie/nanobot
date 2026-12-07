@@ -327,6 +327,11 @@ async def _validate_mcp_request_url(request: httpx.Request) -> None:
         )
 
 
+filter_malformed_mcp_progress_notifications = _filter_malformed_mcp_progress_notifications
+pinned_mcp_transport_kwargs = _pinned_transport_kwargs
+validate_mcp_request_url = _validate_mcp_request_url
+
+
 def _windows_command_basename(command: str) -> str:
     return command.replace("\\", "/").rsplit("/", maxsplit=1)[-1].lower()
 

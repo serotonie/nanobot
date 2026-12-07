@@ -9,7 +9,9 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from aiohttp import ClientSession
 
+from nanobot.agent.loop import AgentLoop
 from nanobot.bus.queue import MessageBus
+from nanobot.channels.outbox import DeliveryOutbox
 from nanobot.channels.websocket.mail_webhook import (
     MAIL_EVENT,
     MAIL_WEBHOOK_ENABLED,
@@ -17,7 +19,9 @@ from nanobot.channels.websocket.mail_webhook import (
     mcp_mailbox_check,
 )
 from nanobot.channels.websocket.runtime import WebSocketChannel, WebSocketConfig
+from nanobot.providers.base import GenerationSettings, LLMResponse
 from nanobot.session.manager import SessionManager
+from nanobot.triggers.local_runner import _run_delivery
 from nanobot.triggers.local_session_turns import LOCAL_TRIGGER_DURABLE_DELIVERY
 from nanobot.triggers.local_store import LocalTriggerStore
 from nanobot.webui.gateway_services import build_gateway_services
@@ -117,6 +121,40 @@ class MailWebhookTests(unittest.IsolatedAsyncioTestCase):
         async with self.http.post(self.url, headers=self.headers, json=self.payload) as response:
             self.assertEqual(response.status, 404)
         self.check.assert_not_called()
+
+    async def test_mail_webhook_silent_completion_is_deduplicated(self) -> None:
+        self.store.update(self.trigger.id, allow_silent_completion=True)
+        async with self.http.post(self.url, headers=self.headers, json=self.payload) as response:
+            self.assertEqual(response.status, 202)
+        delivery = self.store.claim_deliveries()[0]
+        bus = MessageBus()
+        outbox = DeliveryOutbox(self.root / "delivery" / "outbox.sqlite3")
+        bus.outbound_recorder = outbox.record
+        provider = Mock(aclose=AsyncMock())
+        provider.get_default_model.return_value = "test-model"
+        provider.generation = GenerationSettings(max_tokens=100)
+        provider.can_resume_conversation_state.return_value = False
+        provider.estimate_prompt_tokens.return_value = (100, "test")
+        provider.chat_stream_with_retry = AsyncMock(return_value=LLMResponse(content="NO_REPLY"))
+        agent = AgentLoop(bus=bus, provider=provider, workspace=self.root, model="test-model")
+        agent.tools.get_definitions = Mock(return_value=[])
+        worker = asyncio.create_task(agent.run())
+        try:
+            await asyncio.wait_for(_run_delivery(
+                self.store, delivery, submit_turn=agent.submit_local_trigger_turn,
+                is_channel_enabled=lambda _: True,
+            ), timeout=15)
+            record = json.loads((self.store.runs_dir / f"{delivery.id}.json").read_text())
+            self.assertEqual(record["status"], "ok")
+            self.assertTrue(record["silent"])
+            self.assertEqual(outbox.ready(), [])
+            async with self.http.post(self.url, headers=self.headers, json=self.payload) as response:
+                self.assertEqual(response.status, 202)
+            self.assertEqual(self.store.claim_deliveries(), [])
+        finally:
+            agent.stop()
+            await asyncio.wait_for(worker, timeout=5)
+            await agent.aclose()
 
     def test_key_is_scoped_to_trigger(self) -> None:
         self.assertNotEqual(mail_webhook_token("test-secret", self.trigger.id),

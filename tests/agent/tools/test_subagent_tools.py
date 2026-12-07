@@ -351,10 +351,16 @@ async def test_subagent_tool_waits_for_inline_result():
         session_key="test:c1",
         runtime=runtime,
     )):
-        result = await tool.execute(action="create", task="review this", wait=True)
+        result = await tool.execute(
+            action="create",
+            task="review this",
+            wait=True,
+            share_tools=["mcp_trainingpeaks_read"],
+        )
 
     assert result == "review result"
     manager.inline.assert_awaited_once()
+    assert manager.inline.await_args.kwargs["shared_tool_names"] == ["mcp_trainingpeaks_read"]
     manager.spawn.assert_not_awaited()
 
 

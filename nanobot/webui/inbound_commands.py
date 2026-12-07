@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Protocol, cast
 from loguru import logger
 from websockets.asyncio.server import ServerConnection
 
+from nanobot.bus.delivery import DELIVERY_RUN_META, PEER_DELIVERY_RUN_PREFIX
 from nanobot.bus.events import (
     INBOUND_META_LOCAL_MEDIA,
     INBOUND_META_MODEL_OPTIONS,
@@ -29,6 +30,7 @@ from nanobot.runtime_context import (
     WEBUI_QUOTE_METADATA,
     RuntimeContextBlock,
     webui_quote_runtime_context,
+    wrap_runtime_context_lines,
 )
 from nanobot.security.workspace_access import (
     WORKSPACE_SCOPE_METADATA_KEY,
@@ -751,6 +753,8 @@ class WebUICommandRouter:
         metadata: dict[str, Any] = {
             "remote": getattr(connection, "remote_address", None)
         }
+        if connection in self.gateway.endpoint.peer_connections and turn_id is not None:
+            metadata[DELIVERY_RUN_META] = f"{PEER_DELIVERY_RUN_PREFIX}{chat_id}:{turn_id}"
         if envelope.get("webui") is True:
             metadata["webui"] = True
             metadata.update(self._transcripts.client_turn_metadata(envelope.get("turn_id")))
@@ -897,6 +901,15 @@ class WebUICommandRouter:
                 )
                 if context_blocks:
                     metadata[RUNTIME_CONTEXT_INPUT_META] = context_blocks
+            elif connection in self.gateway.endpoint.peer_connections:
+                peer_id = json.dumps(client_id, ensure_ascii=True).replace("[", "\\u005b").replace("]", "\\u005d")
+                metadata[RUNTIME_CONTEXT_INPUT_META] = [RuntimeContextBlock(
+                    source="authenticated_peer",
+                    content=wrap_runtime_context_lines([
+                        f"Authenticated peer client ID: {peer_id}",
+                        "This message is from an independent agent, not the end user.",
+                    ]),
+                )]
             await self._transport.webui_dispatch_message(
                 sender_id=client_id,
                 chat_id=chat_id,

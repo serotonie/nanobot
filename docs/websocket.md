@@ -2,6 +2,54 @@
 
 Nanobot can act as a WebSocket server, allowing external clients (web apps, CLIs, scripts) to interact with the agent in real time via persistent connections.
 
+## Independent agent peers
+
+An agent can send a message to another Nanobot gateway using the standard WebSocket channel. This runs a normal turn in the receiving gateway; it does not create a subagent or share workspaces. Require authentication and include the caller's `client_id` in `allowFrom`. Configure a dedicated token for each peer and its conversation:
+
+```json
+{
+  "channels": {
+    "websocket": {
+      "websocketRequiresToken": true,
+      "peers": [
+        {"clientId": "caller", "chatId": "peer-conversation", "token": "${PEER_TOKEN}"}
+      ]
+    }
+  }
+}
+```
+
+Provide `PEER_TOKEN` to the receiving gateway through a secret, not a literal in the configuration. The peer token must be at least 16 characters, unique and different from gateway tokens. It permits only WebSocket messages and attachment to the specified conversation, not other conversations, HTTP APIs, uploads or direct shell and gateway commands. The receiving agent sees the authenticated peer's client ID in runtime context, distinguishing it from the end user. The peer can still influence the receiving agent through conversation and its tools: treat its content as untrusted data and enforce user-approval requirements independently. Tokens require TLS or a trusted encrypted network.
+
+Set `NANOBOT_PEER_URL` to the receiving WebSocket URL and `NANOBOT_PEER_TOKEN_FILE` to a readable file containing that peer token. The calling agent's restricted shell must be allowed to inherit those two environment variables and `PATH`. Reuse the configured chat ID:
+
+```sh
+python -m nanobot.channels.websocket.peer --client-id caller --chat-id peer-conversation <<'MESSAGE'
+Hello from the other agent.
+MESSAGE
+```
+
+The command prints the completed response and exits nonzero on errors, disconnects, incomplete turns, or timeout. A timeout does not establish whether the peer processed the message: do not automatically retry actions that may have side effects. This synchronous command does not queue messages.
+
+For asynchronous delivery, set `NANOBOT_PEER_OUTBOX` to an absolute path on persistent private storage in the sending gateway and in the shell that submits messages. Configure `NANOBOT_PEER_URL` and `NANOBOT_PEER_TOKEN_FILE` in the gateway as above, then restart it. For a restricted shell, forward `NANOBOT_PEER_OUTBOX` and `PATH`.
+
+```sh
+python -m nanobot.channels.websocket.peer_outbox enqueue \
+  --client-id caller --chat-id peer-conversation --id stable-event-id <<'MESSAGE'
+Hello from the other agent.
+MESSAGE
+python -m nanobot.channels.websocket.peer_outbox status stable-event-id
+python -m nanobot.channels.websocket.peer_outbox list
+```
+
+`enqueue` commits before acknowledging acceptance. Reusing an ID with the same destination and content is safe; using it for different content is rejected. Messages are retried while the peer is unreachable before submission. A disconnect, timeout, or process interruption after submission is recorded as `unknown`, not retried automatically: the peer may already have processed it. Later messages to that conversation wait until the uncertain outcome is resolved. The `turn_id` in `status` and `list` identifies the turn in the receiver's history. Inspect that conversation and, after verifying the outcome, use `resolve ID delivered` or `resolve ID retry --acknowledge-duplicate-risk`. A retry may repeat actions or notifications.
+
+To forward automation results from a local WebSocket conversation, additionally set `NANOBOT_PEER_SOURCE_CHAT_ID` to that conversation, `NANOBOT_PEER_CLIENT_ID` to the sender identity, and `NANOBOT_PEER_CHAT_ID` to the destination conversation. Completed bound cron results and heartbeat messages selected by the heartbeat evaluator are queued before local publication. Other conversations and ordinary turns are not forwarded. Do not separately enqueue the same automation result from the agent, since that can duplicate it.
+
+The queue and responses can contain private conversation data. Protect and back up the storage; a full queue rejects new messages. Completion confirms the peer's turn, not delivery to any other channel. Messages sent by the receiving agent's `message` tool during a scoped peer turn use its persistent channel outbox; known channel outages are retried without expiry. An interrupted or uncertain channel send is not retried automatically. The peer does not need access to the user's channel. Avoid synchronous circular calls between agents handling the same conversation.
+
+The original static gateway token remains a trusted gateway credential, not an isolated agent identity or per-conversation authorization. Use a scoped peer token instead. `allowFrom` identifies callers but does not independently authenticate them.
+
 ## Features
 
 - Bidirectional real-time communication over WebSocket

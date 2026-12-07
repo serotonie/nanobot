@@ -9,6 +9,7 @@ from nanobot.agent.subagent import SubagentControlError
 from nanobot.agent.tools.base import Tool, ToolResult, tool_parameters
 from nanobot.agent.tools.context import current_request_context, current_request_session_key
 from nanobot.agent.tools.schema import (
+    ArraySchema,
     BooleanSchema,
     NumberSchema,
     StringSchema,
@@ -29,6 +30,14 @@ if TYPE_CHECKING:
         enum=("create", "send", "cancel", "check"),
     ),
     task=StringSchema("Required for create: the task for the subagent to complete.", min_length=1),
+    share_tools=ArraySchema(
+        StringSchema("Exact name of a parent tool to make available to the subagent."),
+        description=(
+            "Optional exact parent tool names to share with this subagent. Share only what it needs. "
+            "Use tool_search to discover deferred MCP tools, then pass their specific names; "
+            "neither tool_search nor subagent can be shared."
+        ),
+    ),
     label=StringSchema("Display label for create."),
     temperature=NumberSchema(
         description="Sampling temperature for create; inherits the parent's runtime if omitted.",
@@ -74,6 +83,8 @@ class SubagentTool(Tool):
     def description(self) -> str:
         return (
             "Manage the current session's private subagent tasks. "
+            "For create, share only the specific tools the task needs with share_tools. "
+            "Never share tool_search or subagent. "
             "Background results arrive automatically; avoid repeated polling. "
             "Check with a known task_id to read older results. "
             "Partial results or iteration limits do not mean completion."
@@ -86,12 +97,13 @@ class SubagentTool(Tool):
     async def execute(
         self, action: str, task_id: str | None = None, message: str | None = None,
         task: str | None = None, label: str | None = None,
-        temperature: float | None = None, wait: bool = False, **kwargs: Any,
+        temperature: float | None = None, wait: bool = False,
+        share_tools: list[str] | None = None, **kwargs: Any,
     ) -> str:
         if action == "create":
             if not task or not task.strip():
                 return ToolResult.error("Error: create requires a non-empty task")
-            return await self._create_task(task, label, temperature, wait)
+            return await self._create_task(task, label, temperature, wait, share_tools)
         owner = current_request_session_key()
         try:
             if action == "check":
@@ -116,6 +128,7 @@ class SubagentTool(Tool):
 
     async def _create_task(
         self, task: str, label: str | None, temperature: float | None, wait: bool,
+        share_tools: list[str] | None,
     ) -> str:
         request_ctx = current_request_context()
         if request_ctx is None or request_ctx.runtime is None:
@@ -140,6 +153,7 @@ class SubagentTool(Tool):
             origin_turn_id=request_ctx.turn_id,
             temperature=temperature,
             workspace_scope=current_workspace_scope(),
+            shared_tool_names=share_tools,
             session_policy=SessionPolicy(
                 persist=request_ctx.persist_session,
                 log_content=request_ctx.log_content,

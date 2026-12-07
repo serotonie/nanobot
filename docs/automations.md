@@ -74,7 +74,17 @@ For checks that only sometimes need to notify, an administrator can opt an indiv
 Silent-enabled automation turns run independently of incoming chat messages and do not stream their response or publish progress updates, so neither the marker nor another user's answer is swallowed or sent prematurely. This does not prevent explicit sends by tools, and interrupted trigger deliveries may still be replayed; make writes replay-safe and verify uncertain results.
 
 > [!NOTE]
-> nanobot does not expose a public webhook server for local triggers. To connect GitHub, CI, or another external service, have your own small webhook receiver call `nanobot trigger`.
+> Generic local triggers remain CLI-only. Nextcloud Mail has the opt-in webhook integration below.
+
+### Nextcloud Mail webhook
+
+The WebSocket gateway accepts `POST /api/triggers/<trigger-id>/nextcloud-mail` for a local trigger whose trusted `origin_metadata` includes `{"_nextcloud_mail_webhook": true, "_local_trigger_durable_delivery": true}`. The destination remains the trigger's saved chat. Authentication uses a trigger-specific HMAC-SHA256 credential derived from the gateway's bootstrap secret (`tokenIssueSecret`, or the static `token` as in the existing bootstrap route): `HMAC(secret, "nextcloud-mail:<trigger-id>:v1")`, sent as `Authorization: Bearer <hex digest>`. Keep it private; it permits waking that trigger, not using the gateway API. Rotating the bootstrap secret requires updating the webhook credential. If neither secret is configured, this endpoint is disabled. Do not expose the endpoint without authentication or store credentials in URLs.
+
+Register Nextcloud's native `OCA\Mail\Events\NewMessageReceivedEvent` with `webhook_listeners`, filtering `event.accountId` and `event.mailboxId` to the folders authorized for the agent. Do not filter on the session user: background synchronization can have no user session. The gateway rechecks live access through its registered `mcp_nextcloud_mail_list_mailboxes` tool, including pagination, before enqueueing. This avoids reading message content or relying on a message cache that synchronization may still lock. Missing tools and unavailable policies produce HTTP 503, not a successful delivery. Only the numeric account, folder and message identifiers enter the agent turn; email subjects, bodies, URLs and sender-supplied instructions from the webhook are discarded.
+
+Accepted events use the existing durable trigger queue and channel outbox. Repeated account/folder/message identifiers return the same delivery ID, including after restart. Acceptance receipts are retained under `triggers/receipts` until the trigger is deleted; monitor their growth. This is not exactly-once execution: an interrupted agent turn can replay, and a process crash during acceptance can still produce a duplicate. The prompt instructs the agent to avoid repeating handled messages or uncertain writes and to preserve existing confirmation rules; instructions alone do not enforce human approval.
+
+The webhook fires only after Nextcloud Mail synchronizes. Configure Nextcloud's webhook worker for prompt dispatch if needed; this does not accelerate IMAP synchronization. Keep Heartbeat's existing inbox scan as reconciliation after missed events or failed webhook delivery. Nextcloud's native delivery/retry behavior depends on its installed version; the integration does not promise recovery of emails removed before synchronization. Refresh the registered folder filter after granting additional folders, and verify both the trigger run and channel outbox when testing delivery.
 
 ## Heartbeat
 

@@ -126,6 +126,12 @@ nanobot includes built-in tools for files, shell commands, web search/fetch, ima
 
 nanobot can delegate parts of a complex request to subagents while staying responsible for your final answer. Inside the same conversation, you can ask it to check progress, send follow-up instructions, wait for results, or cancel a specific subtask.
 
+- When creating a subagent, the parent can selectively share exact tool names
+  with `share_tools`; unselected parent tools are unavailable to the child.
+- For lazy MCP servers, the parent can use `tool_search` to discover a tool and
+  share that specific tool name. Do not share `tool_search` or `subagent`:
+  `tool_search` operates on the parent's registry and could expose tools beyond
+  the selected set.
 - Background subtasks report back to the conversation that started them.
 - `/stop` stops the current session and its subagents without affecting other sessions (it does not undo file changes already made).
 - Subagents belong to their parent conversation: deleting that conversation stops and removes them, and forking does not copy them.

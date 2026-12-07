@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import secrets
@@ -163,11 +164,15 @@ class LocalTriggerStore:
             self._delete_delivery_files_for_trigger_unlocked(trigger_id)
             return True
 
-    def enqueue(self, trigger_id: str, content: str) -> TriggerDelivery:
+    def enqueue(
+        self, trigger_id: str, content: str, *, idempotency_key: str | None = None,
+    ) -> TriggerDelivery:
         """Queue a delivery for the gateway process to consume."""
         trigger_id = trigger_id.strip()
         if not content.strip():
             raise ValueError("trigger message is required")
+        if idempotency_key is not None and not 1 <= len(idempotency_key) <= 200:
+            raise ValueError("invalid trigger idempotency key")
         self._ensure_dirs()
         with self._lock:
             triggers = self._load_triggers_unlocked()
@@ -176,6 +181,14 @@ class LocalTriggerStore:
                 raise TriggerNotFoundError(f"trigger not found: {trigger_id}")
             if not trigger.enabled:
                 raise TriggerDisabledError(f"trigger is disabled: {trigger_id}")
+            receipt: Path | None = None
+            if idempotency_key is not None:
+                digest = hashlib.sha256(f"{trigger_id}\0{idempotency_key}".encode()).hexdigest()
+                receipts = self.root / "receipts"
+                receipts.mkdir(mode=0o700, exist_ok=True)
+                receipt = receipts / f"{digest}.json"
+                if receipt.exists():
+                    return TriggerDelivery.from_dict(json.loads(receipt.read_text(encoding="utf-8")))
             delivery = TriggerDelivery(
                 id=f"tdl_{uuid.uuid4().hex[:12]}",
                 trigger_id=trigger_id,
@@ -195,6 +208,8 @@ class LocalTriggerStore:
                 trigger.last_message = _run_record_text(content)
                 trigger.updated_at_ms = delivery.created_at_ms
                 self._save_triggers_unlocked(triggers)
+                if receipt is not None:
+                    self._atomic_write(receipt, json.dumps(delivery.to_dict(), ensure_ascii=False))
             except BaseException:
                 path.unlink(missing_ok=True)
                 if run_record_path is not None:
@@ -384,7 +399,10 @@ class LocalTriggerStore:
         return True
 
     def _delete_delivery_files_for_trigger_unlocked(self, trigger_id: str) -> None:
-        for directory in (self.inbox_dir, self.processing_dir, self.failed_dir):
+        for directory in (self.inbox_dir, self.processing_dir, self.failed_dir,
+                          self.root / "receipts"):
+            if not directory.exists():
+                continue
             for path in directory.iterdir():
                 if not path.is_file():
                     continue

@@ -413,6 +413,7 @@ class AgentLoop:
             max_concurrent_subagents=max_concurrent_subagents,
             consolidator=self.consolidator,
             session_manager=self.sessions,
+            parent_tool_registry=self.tools,
         )
         self._running = False
         self._runtime_context_providers: list[RuntimeContextProvider] = []

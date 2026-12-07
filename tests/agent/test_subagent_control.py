@@ -987,6 +987,11 @@ def test_subagent_schema_exposes_task_actions(tmp_path):
     assert "owner" not in properties
     tool = SubagentTool(manager)
     assert tool.validate_params({"action": "create", "task": "review"}) == []
+    assert tool.validate_params({
+        "action": "create",
+        "task": "review",
+        "share_tools": ["mcp_trainingpeaks_read"],
+    }) == []
     assert tool.validate_params({"action": "check"}) == []
     assert tool.validate_params({"action": "send", "task_id": "task", "message": "update"}) == []
     assert tool.validate_params({"action": "cancel", "task_id": "task"}) == []

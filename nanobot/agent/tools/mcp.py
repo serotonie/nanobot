@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 
     from nanobot.agent.tools.mcp_oauth import MCPOAuthHandlers
     from nanobot.config.schema import Config, MCPServerConfig
+    from nanobot.triggers.local_store import LocalTriggerStore
 
 # Transient stream failures. Retrying also requires an operation safe to replay
 # or proof that the tool request has not started.
@@ -324,6 +325,11 @@ async def _validate_mcp_request_url(request: httpx.Request) -> None:
             f"Blocked unsafe MCP URL {_redact_url(str(request.url))} ({error})",
             request=request,
         )
+
+
+filter_malformed_mcp_progress_notifications = _filter_malformed_mcp_progress_notifications
+pinned_mcp_transport_kwargs = _pinned_transport_kwargs
+validate_mcp_request_url = _validate_mcp_request_url
 
 
 def _windows_command_basename(command: str) -> str:
@@ -1184,12 +1190,21 @@ async def connect_mcp_servers(
 
             enabled_tools = set(cfg.enabled_tools)
             allow_all_tools = "*" in enabled_tools
+            event_ack_tools = {
+                subscription.acknowledgement_tool for subscription in cfg.event_subscriptions
+            }
             registered_count = 0
             matched_enabled_tools: set[str] = set()
             available_raw_names = [tool_def.name for tool_def in tool_defs]
             available_wrapped_names = [_sanitize_mcp_tool_name(f"mcp_{name}_{tool_def.name}") for tool_def in tool_defs]
             for tool_def in tool_defs:
                 wrapped_name = _sanitize_mcp_tool_name(f"mcp_{name}_{tool_def.name}")
+                if tool_def.name in event_ack_tools:
+                    logger.debug(
+                        "MCP: keeping acknowledgement tool '{}' internal to event subscriptions",
+                        wrapped_name,
+                    )
+                    continue
                 if (
                     not allow_all_tools
                     and tool_def.name not in enabled_tools
@@ -1432,6 +1447,7 @@ class MCPProvider:
         *,
         server_loader: MCPServerLoader | None = None,
         network: NetworkConfig | None = None,
+        trigger_store: LocalTriggerStore | None = None,
     ) -> None:
         self._servers = dict(servers)
         self._network = (network or NetworkConfig()).model_copy(deep=True)
@@ -1441,6 +1457,8 @@ class MCPProvider:
         self._runtime_statuses: dict[str, MCPRuntimeStatus] = {}
         self._lock = asyncio.Lock()
         self._closing = False
+        self._trigger_store = trigger_store
+        self._event_tasks: dict[tuple[str, int], tuple[Any, asyncio.Task[None]]] = {}
 
     @classmethod
     def from_config(
@@ -1449,12 +1467,14 @@ class MCPProvider:
         registry: ToolRegistry,
         *,
         server_loader: MCPServerLoader | None = None,
+        trigger_store: LocalTriggerStore | None = None,
     ) -> MCPProvider:
         return cls(
             _configured_servers(config),
             registry,
             server_loader=server_loader,
             network=config.network,
+            trigger_store=trigger_store,
         )
 
     @property
@@ -1496,6 +1516,7 @@ class MCPProvider:
         async with self._lock:
             if self._closing:
                 return
+            await self._reconcile_event_subscriptions()
             configured_missing = {
                 name: cfg
                 for name, cfg in self._servers.items()
@@ -1602,6 +1623,7 @@ class MCPProvider:
 
             self._servers = next_servers
             self._network = next_network.model_copy(deep=True)
+            await self._reconcile_event_subscriptions()
             retry_missing = sorted(
                 name
                 for name in next_names
@@ -1755,10 +1777,45 @@ class MCPProvider:
             return
         await _close_mcp_connection(server_name, connection)
 
+    async def _reconcile_event_subscriptions(self) -> None:
+        if self._trigger_store is None:
+            return
+        from nanobot.triggers.mcp_events import run_subscription
+
+        wanted = {
+            (name, index): (cfg, subscription)
+            for name, cfg in self._servers.items()
+            for index, subscription in enumerate(cfg.event_subscriptions)
+        }
+        for key, (signature, task) in list(self._event_tasks.items()):
+            current = wanted.get(key)
+            next_signature = (
+                (_server_signature(current[0]), self._network.model_dump(mode="json"))
+                if current is not None else None
+            )
+            if next_signature != signature or task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+                del self._event_tasks[key]
+        for key, (cfg, subscription) in wanted.items():
+            if key not in self._event_tasks:
+                task = asyncio.create_task(
+                    run_subscription(key[0], cfg, subscription, self._network, self._trigger_store),
+                    name=f"nanobot-mcp-events:{key[0]}:{key[1]}",
+                )
+                self._event_tasks[key] = (
+                    (_server_signature(cfg), self._network.model_dump(mode="json")), task,
+                )
+
     async def aclose(self) -> None:
         """Close every connection while excluding reconnect and hot reload."""
         self._closing = True
         async with self._lock:
+            event_tasks = [task for _, task in self._event_tasks.values()]
+            self._event_tasks.clear()
+            for task in event_tasks:
+                task.cancel()
+            await asyncio.gather(*event_tasks, return_exceptions=True)
             connections = dict(self._connections)
             self._connections.clear()
             self._runtime_statuses.clear()

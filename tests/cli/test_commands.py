@@ -4109,7 +4109,8 @@ def test_gateway_failure_exits_nonzero_after_cleanup(
             self.close_tasks: list[asyncio.Task | None] = []
 
         @classmethod
-        def from_config(cls, _config, _registry):
+        def from_config(cls, _config, _registry, *, trigger_store):
+            assert trigger_store is not None
             provider = cls()
             seen["mcp_provider"] = provider
             return provider

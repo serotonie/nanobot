@@ -1,12 +1,5 @@
 # Release checklist
 
-### Publish the fork's container image
-
-After the `main` push CI succeeds, run `gh workflow run ci.yml --ref main -f publish_container=true`.
-This explicitly invokes the multi-platform container publisher, which checks that the
-validated commit is still `main` before building and before promoting `latest`.
-The dispatcher is available even when the repository's default branch differs from `main`.
-
 Use this checklist with the [Release Packaging Contract](../CONTRIBUTING.md#release-packaging-contract). Preparation does not authorize publication. Pushing tags, publishing GitHub Releases, uploading to PyPI and deploying documentation are separate operations.
 
 ## Release cadence

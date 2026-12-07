@@ -55,6 +55,7 @@ class LocalTrigger:
     session_key: str
     sender_id: str = "trigger"
     origin_metadata: dict[str, Any] = field(default_factory=dict)
+    allow_silent_completion: bool = False
     created_at_ms: int = 0
     updated_at_ms: int = 0
     last_message: str = ""
@@ -85,6 +86,7 @@ class LocalTrigger:
             session_key=str(_get(data, "sessionKey", "session_key", "")),
             sender_id=str(_get(data, "senderId", "sender_id", "trigger") or "trigger"),
             origin_metadata=dict(_get(data, "originMetadata", "origin_metadata", {}) or {}),
+            allow_silent_completion=_get(data, "allowSilentCompletion", "allow_silent_completion", False) is True,
             created_at_ms=_int_or_zero(_get(data, "createdAtMs", "created_at_ms", 0)),
             updated_at_ms=_int_or_zero(_get(data, "updatedAtMs", "updated_at_ms", 0)),
             last_message=str(_get(data, "lastMessage", "last_message", "") or ""),
@@ -104,6 +106,7 @@ class LocalTrigger:
             "sessionKey": self.session_key,
             "senderId": self.sender_id,
             "originMetadata": self.origin_metadata,
+            "allowSilentCompletion": self.allow_silent_completion,
             "createdAtMs": self.created_at_ms,
             "updatedAtMs": self.updated_at_ms,
             "lastMessage": self.last_message,

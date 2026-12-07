@@ -16,17 +16,46 @@ from nanobot.bus.queue import MessageBus
 from nanobot.providers.base import GenerationSettings, LLMProvider, LLMResponse, ToolCallRequest
 from nanobot.providers.openai_compat_provider import OpenAICompatProvider
 from nanobot.runtime_context import public_history_message
+from nanobot.session.history_visibility import is_hidden_history_message
 from nanobot.session.manager import SessionManager
 from nanobot.session.recovery import (
     PENDING_USER_TURN_KEY,
     RECOVERY_METADATA_KEY,
     REQUEST_ORIGIN_METADATA_KEY,
     RUNTIME_CHECKPOINT_KEY,
+    restore_runtime_checkpoint,
 )
 from nanobot.session.turn_continuation import INTERNAL_CONTINUATION_META
 from nanobot.session.webui_turns import WebuiTurnCoordinator, WebuiTurnRoutePolicy
 from nanobot.webui.recovery import RecoveryCoordinator
 from nanobot.webui.transcript import WebUITranscriptRecorder
+
+
+@pytest.mark.asyncio
+async def test_silent_automation_checkpoint_stays_hidden_on_recovery(tmp_path: Path) -> None:
+    provider = MagicMock(aclose=AsyncMock())
+    provider.get_default_model.return_value = "test-model"
+    provider.generation = GenerationSettings()
+    loop = AgentLoop(bus=MessageBus(), provider=provider, workspace=tmp_path, model="test-model")
+    session = loop.sessions.get_or_create("signal:private")
+    loop._set_runtime_checkpoint = AsyncMock()
+    checkpoint = {
+        "phase": "final_response",
+        "iteration": 0,
+        "model": "test-model",
+        "assistant_message": {"role": "assistant", "content": "NO_REPLY"},
+        "completed_tool_results": [],
+        "pending_tool_calls": [],
+        "preceding_messages": [],
+    }
+    try:
+        await loop._checkpoint_turn(session, checkpoint, allow_silent_completion=True)
+        session.metadata[RUNTIME_CHECKPOINT_KEY] = loop._set_runtime_checkpoint.await_args.args[1]
+        assert restore_runtime_checkpoint(session)
+        assert session.messages[-1]["content"] == "NO_REPLY"
+        assert is_hidden_history_message(session.messages[-1])
+    finally:
+        await loop.aclose()
 
 
 @pytest.mark.asyncio

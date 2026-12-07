@@ -69,6 +69,10 @@ If you run multiple nanobot instances, pass the same `--config` or `--workspace`
 nanobot trigger --workspace ./bot-a/workspace trg_8K4P2Q9X "Nightly report"
 ```
 
+For checks that only sometimes need to notify, an administrator can opt an individual local trigger or session-bound cron job into silent completion through the `automation.update` API with `{"id": "AUTOMATION_ID", "values": {"allow_silent_completion": true}}`, or set `allow_silent_completion=True` when creating or updating it with `LocalTriggerStore` or `CronService`. The default is off, including for reminders. When enabled, the agent can finish with the exact final response `NO_REPLY`; it is recorded as a successful silent run and is not delivered to the chat. Other responses are delivered normally. Empty responses and failed runs are not silent successes. Automation instructions must still explain what needs a notification, and any relevant work must be saved before finishing. Run records indicate silent completions with `silent: true`.
+
+Silent-enabled automation turns run independently of incoming chat messages and do not stream their response or publish progress updates, so neither the marker nor another user's answer is swallowed or sent prematurely. This does not prevent explicit sends by tools, and interrupted trigger deliveries may still be replayed; make writes replay-safe and verify uncertain results.
+
 > [!NOTE]
 > nanobot does not expose a public webhook server for local triggers. To connect GitHub, CI, or another external service, have your own small webhook receiver call `nanobot trigger`.
 

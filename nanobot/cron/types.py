@@ -59,6 +59,7 @@ class CronPayload:
     origin_chat_id: str | None = None
     origin_metadata: dict[str, Any] = field(default_factory=dict)
     binding_version: int = 0
+    allow_silent_completion: bool = False
 
     @classmethod
     def from_store_dict(cls, data: dict[str, Any]) -> CronPayload:
@@ -78,6 +79,9 @@ class CronPayload:
                 get_camel_snake(data, "originMetadata", "origin_metadata", {}) or {}
             ),
             binding_version=_store_int(get_camel_snake(data, "bindingVersion", "binding_version", 0)),
+            allow_silent_completion=get_camel_snake(
+                data, "allowSilentCompletion", "allow_silent_completion", False,
+            ) is True,
         )
 
 

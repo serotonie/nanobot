@@ -7,11 +7,18 @@ from typing import Any
 
 from loguru import logger
 
-from nanobot.agent.automation_turns import AutomationTurnError
+from nanobot.agent.automation_turns import (
+    SILENT_COMPLETION_META,
+    AutomationTurnError,
+    silent_completion_prompt,
+)
 from nanobot.bus.delivery import DELIVERY_RUN_META
 from nanobot.bus.events import InboundMessage, OutboundMessage
 from nanobot.runtime_admission import RuntimeAdmission
-from nanobot.triggers.local_session_turns import LOCAL_TRIGGER_DURABLE_DELIVERY, LOCAL_TRIGGER_META
+from nanobot.triggers.local_session_turns import (
+    LOCAL_TRIGGER_DURABLE_DELIVERY,
+    LOCAL_TRIGGER_META,
+)
 from nanobot.triggers.local_store import LocalTriggerStore
 from nanobot.triggers.local_types import LocalTrigger, TriggerDelivery
 from nanobot.webui.metadata import WEBUI_MESSAGE_SOURCE_METADATA_KEY, WEBUI_TURN_METADATA_KEY
@@ -128,9 +135,10 @@ async def _deliver_delivery(
         channel=trigger.channel,
         sender_id=trigger.sender_id,
         chat_id=trigger.chat_id,
-        content=delivery.content,
+        content=silent_completion_prompt(delivery.content) if trigger.allow_silent_completion else delivery.content,
         metadata=_delivery_metadata(trigger, delivery),
         session_key_override=trigger.session_key,
+        allow_silent_completion=trigger.allow_silent_completion,
     )
     response = await submit_turn(msg)
     if trigger.origin_metadata.get(LOCAL_TRIGGER_DURABLE_DELIVERY) is True:
@@ -147,6 +155,8 @@ async def _deliver_delivery(
         trigger=trigger,
         status="ok",
         response=response.content if response else "",
+        silent=bool(trigger.allow_silent_completion and response
+                    and response.metadata.get(SILENT_COMPLETION_META) is True),
     )
 
 
@@ -158,6 +168,7 @@ def _write_delivery_run_record(
     trigger: LocalTrigger | None = None,
     error: str | None = None,
     response: str | None = None,
+    silent: bool = False,
 ) -> None:
     try:
         store.write_delivery_run_record(
@@ -166,6 +177,7 @@ def _write_delivery_run_record(
             status=status,
             error=error,
             response=response,
+            silent=silent,
         )
     except Exception:
         logger.exception(
@@ -176,6 +188,7 @@ def _write_delivery_run_record(
 
 def _delivery_metadata(trigger: LocalTrigger, delivery: TriggerDelivery) -> dict[str, Any]:
     metadata = dict(trigger.origin_metadata or {})
+    metadata.pop(SILENT_COMPLETION_META, None)
     if metadata.get(LOCAL_TRIGGER_DURABLE_DELIVERY) is True:
         metadata[DELIVERY_RUN_META] = delivery.id
     metadata[LOCAL_TRIGGER_META] = {

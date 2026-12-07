@@ -57,6 +57,7 @@ class LocalTriggerStore:
         session_key: str,
         sender_id: str = "trigger",
         origin_metadata: dict[str, Any] | None = None,
+        allow_silent_completion: bool = False,
     ) -> LocalTrigger:
         """Create a new session-bound local trigger."""
         clean_name = _clean_name(name)
@@ -81,6 +82,7 @@ class LocalTriggerStore:
                 session_key=session_key,
                 sender_id=sender_id.strip() or "trigger",
                 origin_metadata=dict(origin_metadata or {}),
+                allow_silent_completion=allow_silent_completion,
                 created_at_ms=now,
                 updated_at_ms=now,
             )
@@ -129,7 +131,10 @@ class LocalTriggerStore:
             self._save_triggers_unlocked(triggers)
             return trigger
 
-    def update(self, trigger_id: str, *, name: str | None = None) -> LocalTrigger | None:
+    def update(
+        self, trigger_id: str, *, name: str | None = None,
+        allow_silent_completion: bool | None = None,
+    ) -> LocalTrigger | None:
         """Update mutable trigger fields."""
         self._ensure_dirs()
         with self._lock:
@@ -139,6 +144,8 @@ class LocalTriggerStore:
                 return None
             if name is not None:
                 trigger.name = _clean_name(name)
+            if allow_silent_completion is not None:
+                trigger.allow_silent_completion = allow_silent_completion
             trigger.updated_at_ms = _now_ms()
             self._save_triggers_unlocked(triggers)
             return trigger
@@ -295,6 +302,7 @@ class LocalTriggerStore:
         trigger: LocalTrigger | None = None,
         error: str | None = None,
         response: str | None = None,
+        silent: bool = False,
     ) -> Path:
         """Write the durable audit record for one local trigger delivery."""
         if trigger is None:
@@ -305,6 +313,8 @@ class LocalTriggerStore:
             record["error"] = _run_record_text(error)
         if response is not None:
             record["response"] = _run_record_text(response)
+        if silent:
+            record["silent"] = True
         return self.write_run_record(delivery.id, record)
 
     def _ensure_dirs(self) -> None:

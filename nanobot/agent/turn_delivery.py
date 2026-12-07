@@ -12,6 +12,8 @@ from nanobot.bus.delivery import DeliveryRequest
 from nanobot.bus.events import InboundMessage, OutboundMessage
 from nanobot.bus.notification_delivery import notification_is_deliverable
 from nanobot.bus.outbound_events import (
+    FileEditEvent,
+    ProgressEvent,
     RetryStatusEvent,
     StreamDeltaEvent,
     StreamedResponseEvent,
@@ -465,6 +467,8 @@ class TurnDelivery:
         return f"{self._stream_base_id}:{self._stream_segment}"
 
     async def _publish_event(self, event: AgentEvent) -> None:
+        if self.input_message.allow_silent_completion and isinstance(event, ProgressEvent | FileEditEvent):
+            return
         if isinstance(event, ResponseInputsEvent):
             self._response_input_ids = event.input_ids
             return

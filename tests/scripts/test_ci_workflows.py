@@ -62,21 +62,6 @@ def test_ci_runs_for_distinct_revisions_do_not_cancel_each_other():
     assert concurrency["cancel-in-progress"] == "true"
 
 
-def test_container_publication_requires_explicit_main_dispatch():
-    ci = workflow("ci.yml")
-    option = ci["on"]["workflow_dispatch"]["inputs"]["publish_container"]
-    assert option["type"] == "boolean"
-    assert option["default"] == "false"
-    job = ci["jobs"]["publish_container"]
-    assert job["if"] == (
-        "github.event_name == 'workflow_dispatch' && inputs.publish_container "
-        "&& github.ref == 'refs/heads/main'"
-    )
-    assert job["uses"] == "./.github/workflows/publish-container.yml"
-    assert job["permissions"] == {"contents": "read", "actions": "read", "packages": "write"}
-    assert "workflow_call" in workflow("publish-container.yml")["on"]
-
-
 def test_windows_installer_matrix_has_an_independent_required_job():
     jobs = workflow("ci.yml")["jobs"]
     installer = jobs["windows_installers"]

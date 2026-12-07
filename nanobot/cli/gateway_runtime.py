@@ -587,7 +587,7 @@ def _run_claimed_gateway(
 
     tools = ToolRegistry()
     register_image_generation_tool(config, tools, workspace=config.workspace_path)
-    mcp_provider = MCPProvider.from_config(config, tools)
+    mcp_provider = MCPProvider.from_config(config, tools, trigger_store=trigger_store)
 
     recovery = RecoveryCoordinator(
         sessions=session_manager,

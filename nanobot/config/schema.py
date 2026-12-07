@@ -425,6 +425,17 @@ class GatewayConfig(Base):
     quota_alerts: QuotaAlertsConfig = Field(default_factory=QuotaAlertsConfig)
 
 
+class MCPEventSubscriptionConfig(Base):
+    """Opt-in single-consumer event queue exposed through MCP."""
+
+    resource_uri: str = Field(min_length=1)
+    acknowledgement_tool: str = Field(min_length=1)
+    trigger_id: str = Field(min_length=1)
+    instructions: str = Field(min_length=1)
+    idempotency_prefix: str = Field(min_length=1, max_length=100)
+    expiry_field: str | None = Field(default=None, min_length=1)
+
+
 class MCPServerConfig(Base):
     """MCP server connection configuration (stdio or HTTP)."""
 
@@ -443,6 +454,7 @@ class MCPServerConfig(Base):
     lazy_ttl_minutes: int = Field(default=30, ge=0)  # Lazy servers only: unload a tool from a session after this many idle minutes; 0 = keep for the session
     eager_tools: list[str] = Field(default_factory=list)  # Lazy servers only: tools that stay loaded; accepts raw MCP names or wrapped mcp_<server>_<tool> names
     enabled_tools: list[str] = Field(default_factory=lambda: ["*"])  # Only register these tools; accepts raw MCP names or wrapped mcp_<server>_<tool> names; ["*"] = all capabilities (tools, resources, prompts); any restriction = only listed tools, no resources/prompts
+    event_subscriptions: list[MCPEventSubscriptionConfig] = Field(default_factory=list)
 
 
 class ToolsConfig(Base):

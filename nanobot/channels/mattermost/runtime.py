@@ -503,12 +503,8 @@ class MattermostChannel(BaseChannel):
 
             file_ids: list[str] = []
             for media_path in msg.media or []:
-                try:
-                    fid = await self._upload_file(chat_id, media_path)
-                    if fid:
-                        file_ids.append(fid)
-                except Exception:
-                    self.logger.exception("Failed to upload file {}", media_path)
+                fid = await self._upload_file(chat_id, media_path)
+                file_ids.append(fid)
 
             if msg.content or file_ids:
                 text = msg.content or " "
@@ -520,21 +516,31 @@ class MattermostChannel(BaseChannel):
                         file_ids=(file_ids if i == 0 else None) or None,
                     )
 
-            if not isinstance(msg.event, ProgressEvent) and meta.get("message_id"):
-                try:
-                    await self._remove_reaction(meta["message_id"], self.config.react_emoji)
-                except Exception:
-                    self.logger.debug("remove reaction failed")
-                if self.config.done_emoji:
-                    try:
-                        await self._add_reaction(meta["message_id"], self.config.done_emoji)
-                    except Exception:
-                        self.logger.debug("done reaction failed")
+            if not isinstance(msg.event, ProgressEvent) and (message_id := meta.get("message_id")):
+                await self._finish_reactions(message_id, message_id)
 
         except Exception:
             self.logger.exception("Error sending message")
             raise
 
+
+    async def _finish_reactions(self, incoming_id: str | None, done_id: str | None) -> None:
+        if incoming_id:
+            try:
+                await self._remove_reaction(incoming_id, self.config.react_emoji)
+            except Exception:
+                self.logger.debug("remove reaction failed")
+        if done_id and self.config.done_emoji:
+            try:
+                await self._add_reaction(done_id, self.config.done_emoji)
+            except Exception:
+                self.logger.debug("done reaction failed")
+
+    @staticmethod
+    def _stream_root(meta: dict[str, Any]) -> str | None:
+        nested = meta.get("mattermost")
+        mm_meta = cast(dict[str, Any], nested) if isinstance(nested, dict) else {}
+        return mm_meta.get("root_id") or mm_meta.get("thread_ts") or meta.get("root_id")
 
     async def send_delta(
         self,
@@ -569,17 +575,7 @@ class MattermostChannel(BaseChannel):
                 return
 
             if final:
-                mm_meta = (
-                    cast(dict[str, Any], meta.get("mattermost", {}) or {})
-                    if isinstance(meta.get("mattermost"), dict)
-                    else {}
-                )
-                root_id = cast(str | None, (
-                    mm_meta.get("root_id")
-                    or mm_meta.get("thread_ts")
-                    or meta.get("root_id")
-                    or self._stream_root_ids.get(stream_id)
-                ))
+                root_id = self._stream_root(meta) or self._stream_root_ids.get(stream_id)
                 chunks = split_message(final, MATTERMOST_MAX_MESSAGE_LEN)
                 first_post_id: str | None = None
                 try:
@@ -594,16 +590,7 @@ class MattermostChannel(BaseChannel):
                     self.logger.exception("stream final post failed")
                     raise
 
-                if meta.get("message_id"):
-                    try:
-                        await self._remove_reaction(meta["message_id"], self.config.react_emoji)
-                    except Exception:
-                        self.logger.debug("remove reaction failed")
-                if first_post_id and self.config.done_emoji:
-                    try:
-                        await self._add_reaction(first_post_id, self.config.done_emoji)
-                    except Exception:
-                        self.logger.debug("done reaction failed")
+                await self._finish_reactions(meta.get("message_id"), first_post_id)
 
             self._clear_stream_state(stream_id)
             return
@@ -611,15 +598,7 @@ class MattermostChannel(BaseChannel):
         if not delta.strip():
             return
 
-        mm_meta = (
-            cast(dict[str, Any], meta.get("mattermost", {}) or {})
-            if isinstance(meta.get("mattermost"), dict)
-            else {}
-        )
-        root_id = cast(
-            str | None,
-            mm_meta.get("root_id") or mm_meta.get("thread_ts") or meta.get("root_id"),
-        )
+        root_id = self._stream_root(meta)
         if root_id:
             self._stream_root_ids[stream_id] = root_id
         committed = self._stream_committed.get(stream_id, "")
@@ -669,27 +648,19 @@ class MattermostChannel(BaseChannel):
             body["file_ids"] = file_ids
         return await self._api_post("/api/v4/posts", body)
 
-    async def _upload_file(self, channel_id: str, file_path: str) -> str | None:
+    async def _upload_file(self, channel_id: str, file_path: str) -> str:
         path = Path(file_path)
-        if not path.exists():
-            self.logger.warning("file not found: {}", file_path)
-            return None
-
-        try:
-            files = {"files": (path.name, path.read_bytes())}
-            resp = await self._require_http_client().post(
-                "/api/v4/files",
-                data={"channel_id": channel_id},
-                files=files,
-            )
-            resp.raise_for_status()
-            data = cast(dict[str, Any], resp.json())
-            infos = cast(list[dict[str, Any]], data.get("file_infos", []))
-            if infos:
-                return infos[0].get("id")
-        except Exception as e:
-            self.logger.warning("file upload failed for {}: {}", file_path, e)
-        return None
+        files = {"files": (path.name, path.read_bytes())}
+        resp = await self._require_http_client().post(
+            "/api/v4/files", data={"channel_id": channel_id}, files=files,
+        )
+        resp.raise_for_status()
+        data = cast(dict[str, Any], resp.json())
+        infos = cast(list[dict[str, Any]], data.get("file_infos", []))
+        file_id = infos[0].get("id") if infos else None
+        if not isinstance(file_id, str) or not file_id:
+            raise ValueError(f"Mattermost upload returned no file id for {file_path}")
+        return file_id
 
     async def _download_file(self, file_id: str) -> str | None:
         try:

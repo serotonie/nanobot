@@ -28,7 +28,7 @@ from nanobot.cli.models import (
     get_model_catalog,
     get_model_context_limit,
 )
-from nanobot.config.loader import get_config_path, load_config
+from nanobot.config.loader import load_config_for_setup
 from nanobot.config.schema import Config, ModelPresetConfig
 from nanobot.providers.oauth_guidance import OAUTH_CLI_KIT_MISSING_MESSAGE
 
@@ -405,6 +405,18 @@ def _show_section_header(title: str, subtitle: str = "") -> None:
         )
     else:
         console.print(Panel("", title=f"[bold {_UI_TEXT}]{title}[/]", border_style=_UI_BORDER))
+
+
+def _select_section_item(
+    title: str, subtitle: str, prompt: str, choices: Iterable[str], default: str | None,
+) -> str | None:
+    console.clear()
+    _show_section_header(title, subtitle)
+    answer = _select_with_back(prompt, [*choices, "<- Back"], default=default)
+    if answer is _BACK_PRESSED or answer is None or answer == "<- Back":
+        return None
+    assert isinstance(answer, str)
+    return answer
 
 
 def _input_bool(display_name: str, current: bool | None) -> bool | None:
@@ -951,32 +963,20 @@ def _configure_model_presets(config: Config) -> None:
             choices.append(choice)
             choice_to_preset[choice] = name
         choices.append("[+] Add new preset")
-        choices.append("<- Back")
         return choices, choice_to_preset
 
     last_preset_name: str | None = None
     while True:
         try:
-            console.clear()
-            _show_section_header(
-                "Model Presets",
-                "Create, edit or delete named model presets for quick switching",
-            )
             choices, choice_to_preset = get_preset_choices()
-            default_choice = None
-            if last_preset_name:
-                for choice, name in choice_to_preset.items():
-                    if name == last_preset_name:
-                        default_choice = choice
-                        break
-            answer = _select_with_back(
-                "Select preset:", choices, default=default_choice
+            default = next((label for label, name in choice_to_preset.items()
+                            if last_preset_name and name == last_preset_name), None)
+            answer = _select_section_item(
+                "Model Presets", "Create, edit or delete named model presets for quick switching",
+                "Select preset:", choices, default,
             )
-
-            if answer is _BACK_PRESSED or answer is None or answer == "<- Back":
+            if answer is None:
                 break
-
-            assert isinstance(answer, str)
 
             if answer == "[+] Add new preset":
                 name_input = _get_questionary().text(
@@ -1090,41 +1090,24 @@ def _configure_provider(config: Config, provider_name: str) -> None:
 
 
 def _configure_providers(config: Config) -> None:
-
-    def get_provider_choices() -> list[str]:
-        choices: list[str] = []
-        for name, display in _get_provider_names().items():
-            provider = getattr(config.providers, name, None)
-            if provider and provider.api_key:
-                choices.append(f"{display} *")
-            else:
-                choices.append(display)
-        return choices + ["<- Back"]
-
     last_provider_key: str | None = None
     while True:
         try:
-            console.clear()
-            _show_section_header("LLM Providers", "Select a provider to configure API key and endpoint")
-            choices = get_provider_choices()
-            default_choice = None
-            if last_provider_key:
-                display = _get_provider_names().get(last_provider_key)
-                if display:
-                    for c in choices:
-                        if c.replace(" *", "") == display:
-                            default_choice = c
-                            break
-            answer = _select_with_back(
-                "Select provider:", choices, default=default_choice
+            names = _get_provider_names()
+            labels: dict[str, str] = {}
+            for name, display in names.items():
+                provider = getattr(config.providers, name, None)
+                labels[name] = f"{display} *" if provider and provider.api_key else display
+            default = labels.get(last_provider_key) if last_provider_key else None
+            answer = _select_section_item(
+                "LLM Providers", "Select a provider to configure API key and endpoint",
+                "Select provider:", labels.values(), default,
             )
-
-            if answer is _BACK_PRESSED or answer is None or answer == "<- Back":
+            if answer is None:
                 break
 
-            assert isinstance(answer, str)
             provider_name = answer.replace(" *", "")
-            for name, display in _get_provider_names().items():
+            for name, display in names.items():
                 if display == provider_name:
                     last_provider_key = name
                     _configure_provider(config, name)
@@ -1255,22 +1238,16 @@ def _configure_channel(config: Config, channel_name: str) -> None:
 
 
 def _configure_channels(config: Config) -> None:
-    channel_names = list(_get_channel_names().keys())
-    choices = channel_names + ["<- Back"]
-
+    channel_names = list(_get_channel_names())
     last_choice: str | None = None
     while True:
         try:
-            console.clear()
-            _show_section_header("Chat Channels", "Select a channel to configure connection settings")
-            answer = _select_with_back(
-                "Select channel:", choices, default=last_choice
+            answer = _select_section_item(
+                "Chat Channels", "Select a channel to configure connection settings",
+                "Select channel:", channel_names, last_choice,
             )
-
-            if answer is _BACK_PRESSED or answer is None or answer == "<- Back":
+            if answer is None:
                 break
-
-            assert isinstance(answer, str)
             last_choice = answer
             _configure_channel(config, answer)
         except KeyboardInterrupt:
@@ -1281,7 +1258,6 @@ def _configure_channels(config: Config) -> None:
 _SETTINGS_SECTIONS: dict[str, tuple[str, str, set[str] | None]] = {
     "Agent Settings": ("Agent Defaults", "Configure default model, temperature, and behavior", None),
     "Channel Common": ("Channel Common", "Configure cross-channel behavior: progress, tool hints, retries", None),
-    "API Server": ("API Server", "Configure OpenAI-compatible API endpoint", None),
     "Gateway": ("Gateway Settings", "Configure server host, port", None),
     "Tools": ("Tools Settings", "Configure web search, shell exec, and other tools", {"mcp_servers"}),
 }
@@ -1289,7 +1265,6 @@ _SETTINGS_SECTIONS: dict[str, tuple[str, str, set[str] | None]] = {
 _SETTINGS_GETTER: dict[str, Callable[[Config], BaseModel]] = {
     "Agent Settings": lambda c: c.agents.defaults,
     "Channel Common": lambda c: c.channels,
-    "API Server": lambda c: c.api,
     "Gateway": lambda c: c.gateway,
     "Tools": lambda c: c.tools,
 }
@@ -1297,7 +1272,6 @@ _SETTINGS_GETTER: dict[str, Callable[[Config], BaseModel]] = {
 _SETTINGS_SETTER: dict[str, Callable[[Config, BaseModel], None]] = {
     "Agent Settings": lambda c, v: setattr(c.agents, "defaults", v),
     "Channel Common": lambda c, v: setattr(c, "channels", v),
-    "API Server": lambda c, v: setattr(c, "api", v),
     "Gateway": lambda c, v: setattr(c, "gateway", v),
     "Tools": lambda c, v: setattr(c, "tools", v),
 }
@@ -1380,7 +1354,6 @@ def _show_summary(config: Config) -> None:
     for title, model in [
         ("Agent Settings", config.agents.defaults),
         ("Channel Common", config.channels),
-        ("API Server", config.api),
         ("Gateway", config.gateway),
         ("Tools", config.tools),
     ]:
@@ -1569,6 +1542,8 @@ def _select_quick_start_api_base(
 
 
 def _configure_quick_start_provider(config: Config) -> bool | object:
+    from nanobot.providers.registry import find_by_name
+
     while True:
         _show_quick_start_progress(1)
 
@@ -1582,6 +1557,14 @@ def _configure_quick_start_provider(config: Config) -> bool | object:
         assert isinstance(answer, str)
         provider_name = provider_choices[answer]
         provider_info = _get_quick_start_provider_info().get(provider_name)
+        provider_config = getattr(config.providers, provider_name, None)
+        spec = find_by_name(provider_name)
+        if spec and provider_config and spec.uses_legacy_custom_config(provider_config):
+            console.print(
+                f"[yellow]! {answer} already names a custom connection. "
+                "Keep using it, or rename it and its model references before configuring the built-in provider.[/yellow]"
+            )
+            return False
 
         api_base = provider_info.default_api_base if provider_info else ""
         base_was_prompted = False
@@ -1622,7 +1605,6 @@ def _configure_quick_start_provider(config: Config) -> bool | object:
                 api_base_result,
             )
 
-        provider_config = getattr(config.providers, provider_name, None)
         if provider_config is None:
             console.print(f"[red]Unknown provider: {provider_name}[/red]")
             return False
@@ -1806,52 +1788,29 @@ def _get_main_menu_choices(has_unsaved_changes: bool) -> list[str]:
 
 
 def _configure_advanced_settings(config: Config) -> None:
+    actions: dict[str, Callable[[], None]] = {
+        "[P] LLM Provider": lambda: _configure_providers(config),
+        "[M] Model Presets": lambda: _configure_model_presets(config),
+        "[C] Chat Channel": lambda: _configure_channels(config),
+        "[H] Channel Common": lambda: _configure_general_settings(config, "Channel Common"),
+        "[A] Agent Settings": lambda: _configure_general_settings(config, "Agent Settings"),
+        "[G] Gateway": lambda: _configure_general_settings(config, "Gateway"),
+        "[T] Tools": lambda: _configure_general_settings(config, "Tools"),
+        "[V] View Configuration Summary": lambda: _show_summary(config),
+    }
     last_choice: str | None = None
-    choices = [
-        "[P] LLM Provider",
-        "[M] Model Presets",
-        "[C] Chat Channel",
-        "[H] Channel Common",
-        "[A] Agent Settings",
-        "[I] API Server",
-        "[G] Gateway",
-        "[T] Tools",
-        "[V] View Configuration Summary",
-        "<- Back",
-    ]
     while True:
         try:
-            console.clear()
-            _show_section_header(
-                "Advanced Settings",
-                "Use these when the default API-key setup is not enough.",
-            )
-            answer = _select_with_back(
-                "What would you like to configure?",
-                choices,
-                default=last_choice,
+            answer = _select_section_item(
+                "Advanced Settings", "Use these when the default API-key setup is not enough.",
+                "What would you like to configure?", actions, last_choice,
             )
         except KeyboardInterrupt:
             break
-
-        if answer is _BACK_PRESSED or answer is None or answer == "<- Back":
+        if answer is None:
             break
-
-        _advanced_dispatch: dict[str, Callable[[], None]] = {
-            "[P] LLM Provider": lambda: _configure_providers(config),
-            "[M] Model Presets": lambda: _configure_model_presets(config),
-            "[C] Chat Channel": lambda: _configure_channels(config),
-            "[H] Channel Common": lambda: _configure_general_settings(config, "Channel Common"),
-            "[A] Agent Settings": lambda: _configure_general_settings(config, "Agent Settings"),
-            "[I] API Server": lambda: _configure_general_settings(config, "API Server"),
-            "[G] Gateway": lambda: _configure_general_settings(config, "Gateway"),
-            "[T] Tools": lambda: _configure_general_settings(config, "Tools"),
-            "[V] View Configuration Summary": lambda: _show_summary(config),
-        }
-        action_fn = _advanced_dispatch.get(cast(str, answer))
-        if action_fn:
-            last_choice = cast(str, answer)
-            action_fn()
+        last_choice = answer
+        actions[answer]()
 
 
 def run_onboard(initial_config: Config | None = None) -> OnboardResult:
@@ -1866,11 +1825,7 @@ def run_onboard(initial_config: Config | None = None) -> OnboardResult:
     if initial_config is not None:
         base_config = initial_config.model_copy(deep=True)
     else:
-        config_path = get_config_path()
-        if config_path.exists():
-            base_config = load_config()
-        else:
-            base_config = Config()
+        base_config, _ = load_config_for_setup()
 
     original_config = base_config.model_copy(deep=True)
     config = base_config.model_copy(deep=True)

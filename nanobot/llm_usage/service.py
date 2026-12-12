@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from loguru import logger
 
 from nanobot.config.paths import get_data_dir
+from nanobot.llm_usage.activity import notify_recorded
 from nanobot.llm_usage.models import LLMCallRecord
 from nanobot.llm_usage.store import LLMUsageStore
 
@@ -54,6 +55,7 @@ def record_llm_call(call: LLMCallRecord) -> None:
     """Default fail-open callback attached to gateway provider snapshots."""
     try:
         get_llm_usage_store().record(call)
+        notify_recorded()
     except Exception:
         logger.exception("failed to record LLM usage")
 
@@ -61,11 +63,13 @@ def record_llm_call(call: LLMCallRecord) -> None:
 def llm_usage_payload(
     *,
     days: int = 371,
+    view: Literal["history", "overview", "models"] = "history",
     timezone_name: str | None = None,
 ) -> dict[str, Any]:
     try:
         return get_llm_usage_store().usage_payload(
             days=days,
+            view=view,
             timezone_name=timezone_name,
         )
     except Exception:

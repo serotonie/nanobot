@@ -2,6 +2,85 @@
 
 Nanobot can act as a WebSocket server, allowing external clients (web apps, CLIs, scripts) to interact with the agent in real time via persistent connections.
 
+## Independent agent peers
+
+An agent can send a message to another Nanobot gateway using the standard WebSocket channel. This runs a normal turn in the receiving gateway; it does not create a subagent or share workspaces. Require authentication and include the caller's `client_id` in `allowFrom`. Configure a dedicated token for each peer and its conversation:
+
+```json
+{
+  "channels": {
+    "websocket": {
+      "websocketRequiresToken": true,
+      "peers": [
+        {"clientId": "caller", "chatId": "peer-conversation", "token": "${PEER_TOKEN}"}
+      ]
+    }
+  }
+}
+```
+
+Provide `PEER_TOKEN` to the receiving gateway through a secret, not a literal in the configuration. The peer token must be at least 16 characters, unique and different from gateway tokens. It permits only WebSocket messages and attachment to the specified conversation, not other conversations, HTTP APIs, uploads or direct shell and gateway commands. The receiving agent sees the authenticated peer's client ID in runtime context, distinguishing it from the end user. The peer can still influence the receiving agent through conversation and its tools: treat its content as untrusted data and enforce user-approval requirements independently. Tokens require TLS or a trusted encrypted network.
+
+### Native asynchronous peer tool
+
+Configure named peers on the sending gateway. Each destination is administrator-configured; the agent selects only the name and message, not the URL, token or peer identity. The token file must be readable by the gateway and stored separately from the configuration.
+
+```json
+{
+  "tools": {
+    "peer": {
+      "peers": {
+        "coach": {
+          "url": "ws://coach:8765/ws",
+          "tokenFile": "/run/secrets/coach-token",
+          "clientId": "caller",
+          "chatId": "peer-conversation"
+        }
+      }
+    }
+  }
+}
+```
+
+Restart the gateway after changing this configuration. The `peer` tool lists configured peers, queues a request and checks its status. It is available only in the gateway and requires a persistent conversation capable of receiving background results. Peer-originated WebSocket turns and unverified WebSocket clients cannot start requests: chained peer delegation has no durable return route in this version. Each peer has a separate durable queue alongside the gateway configuration, `peer/requests/<name>.sqlite3`. Protect and back up this private storage and the workspace trigger storage. Never store secret values in peer configuration or messages.
+
+Acceptance means the request was persisted, not delivered. The gateway wakes the originating conversation when the peer finishes or when the outcome becomes uncertain; peer output is untrusted. A reset or deletion of that conversation invalidates its pending wakeup. An interrupted or timed-out submitted request is not resent automatically and blocks subsequent requests to that peer conversation. Verify the receiving conversation before resolving an uncertain request using the outbox CLI and its per-peer database path. Trigger processing or delivery to the user's channel may itself fail or be replayed after interruption; inspect the trigger runs and channel outbox before retrying an action. A peer can take up to 600 seconds to respond.
+
+Before submission, a disconnected peer is retried and the request stays pending; its most recent error is visible in the status. Changing the destination of a named peer is rejected while its queue contains unresolved requests or unqueued notifications. Before removing a peer, resolve its queue; removing the configuration stops its worker, leaving its data on disk and logging an error if work remains. A request may be processed by the peer even if the caller loses its result. An interrupted agent turn can replay a tool call: inspect the peer before retrying, and do not infer user approval from a peer response.
+
+For operator diagnosis, set `NANOBOT_PEER_OUTBOX` to the corresponding absolute `peer/requests/<name>.sqlite3` path and use the outbox CLI documented below. Resolving an uncertain request as delivered does not invent a response; retry requires explicit acknowledgement of the duplicate risk.
+
+### Command-line peer clients
+
+Set `NANOBOT_PEER_URL` to the receiving WebSocket URL and `NANOBOT_PEER_TOKEN_FILE` to a readable file containing that peer token. The calling agent's restricted shell must be allowed to inherit those two environment variables and `PATH`. Reuse the configured chat ID:
+
+```sh
+python -m nanobot.channels.websocket.peer --client-id caller --chat-id peer-conversation <<'MESSAGE'
+Hello from the other agent.
+MESSAGE
+```
+
+The command prints the completed response and exits nonzero on errors, disconnects, incomplete turns, or timeout. A timeout does not establish whether the peer processed the message: do not automatically retry actions that may have side effects. This synchronous command does not queue messages.
+
+For asynchronous delivery, set `NANOBOT_PEER_OUTBOX` to an absolute path on persistent private storage in the sending gateway and in the shell that submits messages. Configure `NANOBOT_PEER_URL` and `NANOBOT_PEER_TOKEN_FILE` in the gateway as above, then restart it. For a restricted shell, forward `NANOBOT_PEER_OUTBOX` and `PATH`.
+
+```sh
+python -m nanobot.channels.websocket.peer_outbox enqueue \
+  --client-id caller --chat-id peer-conversation --id stable-event-id <<'MESSAGE'
+Hello from the other agent.
+MESSAGE
+python -m nanobot.channels.websocket.peer_outbox status stable-event-id
+python -m nanobot.channels.websocket.peer_outbox list
+```
+
+`enqueue` commits before acknowledging acceptance. Reusing an ID with the same destination and content is safe; using it for different content is rejected. Messages are retried while the peer is unreachable before submission. A disconnect, timeout, or process interruption after submission is recorded as `unknown`, not retried automatically: the peer may already have processed it. Later messages to that conversation wait until the uncertain outcome is resolved. The `turn_id` in `status` and `list` identifies the turn in the receiver's history. Inspect that conversation and, after verifying the outcome, use `resolve ID delivered` or `resolve ID retry --acknowledge-duplicate-risk`. A retry may repeat actions or notifications.
+
+To forward automation results from a local WebSocket conversation, additionally set `NANOBOT_PEER_SOURCE_CHAT_ID` to that conversation, `NANOBOT_PEER_CLIENT_ID` to the sender identity, and `NANOBOT_PEER_CHAT_ID` to the destination conversation. Completed bound cron results and heartbeat messages selected by the heartbeat evaluator are queued before local publication. Other conversations and ordinary turns are not forwarded. Do not separately enqueue the same automation result from the agent, since that can duplicate it.
+
+The queue and responses can contain private conversation data. Protect and back up the storage; a full queue rejects new messages. Completion confirms the peer's turn, not delivery to any other channel. Messages sent by the receiving agent's `message` tool during a scoped peer turn use its persistent channel outbox; known channel outages are retried without expiry. An interrupted or uncertain channel send is not retried automatically. The peer does not need access to the user's channel. Avoid synchronous circular calls between agents handling the same conversation.
+
+The original static gateway token remains a trusted gateway credential, not an isolated agent identity or per-conversation authorization. Use a scoped peer token instead. `allowFrom` identifies callers but does not independently authenticate them.
+
 ## Features
 
 - Bidirectional real-time communication over WebSocket
@@ -134,6 +213,8 @@ All frames are JSON text. Each message has an `event` field.
 
 `media` and `reply_to` are only present when applicable.
 
+WebUI and TUI can send `locale` with a slash command. Display the reply’s `text` as sent, including when replaying history. A successful `/model <preset>` also sends `command_result: {"command": "/model", "switched_preset": "<canonical preset>"}` on the live reply. Neither the reply text nor `turn_end` confirms a switch.
+
 **`delta`** — streaming text chunk (only when `streaming: true`):
 
 ```json
@@ -198,11 +279,15 @@ Reasoning frames only flow when the channel's `showReasoning` is `true` (default
 
 The event contains no pairing codes or account data. Read the current state from `GET /api/settings/pairing`; notifications are not replayed, so read a fresh snapshot on initial connection and reconnect. Existing polling continues to discover changes made by another process and expired requests. Approval, denial and authentication checks are unchanged.
 
-**`attached`** — confirmation for `new_chat` / `attach` inbound envelopes (see [Multi-chat multiplexing](#multi-chat-multiplexing)):
+**`attached`** — confirmation for `new_chat`, `new_temporary_chat`, `fork_chat`, or `attach` inbound envelopes (see [Multi-chat multiplexing](#multi-chat-multiplexing)):
 
 ```json
 {"event": "attached", "chat_id": "uuid-v4"}
 ```
+
+**`turn_end` with `outcome: "failed"`** — the turn ended without a successful reply. Display a notice from `failure_kind` (`model`, `tool`, or `internal`) and, when present, `failure_error_kind`. For example, `{"event":"turn_end","chat_id":"chat1","outcome":"failed","failure_kind":"model","failure_error_kind":"billing"}` means the provider rejected the request for billing or quota reasons. Do not expect a separate assistant message containing the error.
+
+**`turn_failure_notice`** — a chat-scoped failure without a turn completion, for example when a follow-up cannot be accepted while a turn is running. Display the notice without ending that turn or changing its transcript.
 
 **`error`** — soft error for malformed inbound envelopes. The connection stays open:
 
@@ -228,11 +313,25 @@ Recognized fields: `content`, `text`, `message` (checked in that order). Invalid
 
 | `type` | Fields | Effect |
 |--------|--------|--------|
-| `new_chat` | — | Server mints a new `chat_id`, subscribes this connection, replies with `attached`. |
+| `new_chat` | Optional `workspace_scope`, `request_id` | Server mints a new `chat_id`, subscribes this connection, replies with `attached`. |
+| `new_temporary_chat` | Optional `request_id` | Authenticated WebUI only; creates a connection-owned temporary chat and replies with `attached` and `temporary: true`. |
+| `fork_chat` | `source_chat_id`, `before_user_index`; optional `title`, `request_id` | Creates and attaches a non-destructive fork before the selected user message. |
 | `attach` | `chat_id` | Subscribe to an existing `chat_id` (e.g. after a page reload). Replies with `attached`. |
 | `message` | `chat_id`, `content` | Send `content` on `chat_id`. First use auto-attaches; no explicit `attach` needed. |
 
 See [Multi-chat multiplexing](#multi-chat-multiplexing) for the full flow.
+
+### Chat-request correlation
+
+WebUI sends a `request_id` with every `new_chat`, `new_temporary_chat`, and `fork_chat`; the gateway echoes it on `attached` and expected `error` responses. IDs must match `[A-Za-z0-9._:-]{1,128}`; malformed IDs are rejected before creation. The shared WebSocket API also accepts requests without IDs for callers such as the TUI; those responses have no `request_id`.
+
+Clients must correlate tagged responses by ID, not by arrival order or the temporary-chat flag. Ordinary `attach` replies cannot complete a creation request. IDs provide correlation, not deduplication: a sent request that times out has an unknown outcome and must not be automatically replayed. Expired unsent requests must be removed before reconnecting.
+
+For authenticated WebUI `attach` requests, `attached.live_turn_ids` lists all named owners in the session that are still queued or running when the gateway acknowledges the subscription. An empty list explicitly reports no named owners. It can retire previously observed owners after reconnect, but does not confirm a new submission, report a turn outcome, or say that the paginated transcript is complete.
+
+A timeout ends the client's pending request, allowing a new user-initiated request with a different ID. A late response cannot complete that newer request. Late temporary-chat creations are discarded rather than selected.
+
+Support and testing cover same-version WebUI/gateway combinations. Cross-version combinations may work, but a passing protocol check does not guarantee all features work; align versions first when troubleshooting. See [Versions and updating the right machine](guides/remote-instances.md#versions-and-updating-the-right-machine).
 
 ### Binary attachments (WebUI and TUI)
 

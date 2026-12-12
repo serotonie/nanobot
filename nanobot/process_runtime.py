@@ -19,7 +19,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Generic, Literal, TypeVar, cast
 
-from filelock import FileLock
+from filelock import BaseFileLock, FileLock
 
 from nanobot.utils.atomic_file import read_atomic_bytes, replace_atomic
 from nanobot.utils.rotating_output import (
@@ -103,11 +103,6 @@ class ManagedProcessRuntime(Generic[_StartOptionsT]):
         # it; poll() both reaps it and reports the real lifecycle state.
         self._owned_process: Any | None = None
 
-    def start_background(self, options: _StartOptionsT) -> ProcessResult:
-        """Start the configured command as a detached process."""
-        with self._lifecycle_lock():
-            return self._start_background(options)
-
     def _start_background(self, options: _StartOptionsT) -> ProcessResult:
         current = self.status()
         if current.running:
@@ -151,11 +146,6 @@ class ManagedProcessRuntime(Generic[_StartOptionsT]):
         self._write_state(state)
         return ProcessResult(True, self._message("started_background"), self.status())
 
-    def stop(self, *, timeout_s: int = 20) -> ProcessResult:
-        """Stop the process recorded in this runtime's state file."""
-        with self._lifecycle_lock():
-            return self._stop(timeout_s=timeout_s)
-
     def _stop(self, *, timeout_s: int) -> ProcessResult:
         status = self.status()
         if not status.pid:
@@ -188,15 +178,6 @@ class ManagedProcessRuntime(Generic[_StartOptionsT]):
             return ProcessResult(True, self._message("stopped"), final_status)
         self._clear_state()
         return ProcessResult(True, self._message("stopped"), self.status(reason="stopped"))
-
-    def restart(self, options: _StartOptionsT, *, timeout_s: int = 20) -> ProcessResult:
-        """Restart the managed process."""
-        with self._lifecycle_lock():
-            stop_result = self._stop(timeout_s=timeout_s)
-            recoverable = {self._message("not_running"), self._message("state_stale")}
-            if not stop_result.ok and stop_result.message not in recoverable:
-                return stop_result
-            return self._start_background(options)
 
     def status(self, *, reason: str | None = None) -> ProcessStatus:
         """Return live status, clearing stale state when needed."""
@@ -341,7 +322,7 @@ class ManagedProcessRuntime(Generic[_StartOptionsT]):
     def _message(self, event: str) -> str:
         return f"{self.service_name}_{event}"
 
-    def _lifecycle_lock(self) -> FileLock:
+    def _lifecycle_lock(self) -> BaseFileLock:
         lock_path = self.paths.state_path.with_name(f"{self.paths.state_path.name}.lock")
         return FileLock(str(lock_path))
 
@@ -362,24 +343,20 @@ class ManagedProcessRuntime(Generic[_StartOptionsT]):
         return self._terminate_posix(pid, timeout_s=timeout_s)
 
     def _terminate_posix(self, pid: int, *, timeout_s: int) -> bool:
+        # Background children start a new session and lead their own group. A
+        # foreground gateway can share its group with a shell, pipeline or runner.
+        send_signal = os.kill
+        with suppress(OSError):
+            if os.getsid(pid) == pid:
+                send_signal = os.killpg
         try:
-            pgid = os.getpgid(pid)
-        except OSError:
-            pgid = None
-        try:
-            if pgid is not None:
-                os.killpg(pgid, signal.SIGTERM)
-            else:
-                os.kill(pid, signal.SIGTERM)
+            send_signal(pid, signal.SIGTERM)
         except ProcessLookupError:
             return True
         if self._wait_for_exit(pid, timeout_s):
             return True
         with suppress(ProcessLookupError, PermissionError):
-            if pgid is not None:
-                os.killpg(pgid, signal.SIGKILL)
-            else:
-                os.kill(pid, signal.SIGKILL)
+            send_signal(pid, signal.SIGKILL)
         return self._wait_for_exit(pid, 2)
 
     def _terminate_windows(self, pid: int, *, timeout_s: int) -> bool:

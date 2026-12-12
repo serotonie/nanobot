@@ -11,6 +11,22 @@ _CURRENT_SOURCE: ContextVar[LLMUsageSource] = ContextVar(
     "nanobot_llm_usage_source",
     default="system",
 )
+_CURRENT_FALLBACK: ContextVar[tuple[str, int, str | None] | None] = ContextVar(
+    "nanobot_llm_fallback", default=None,
+)
+
+
+def current_fallback() -> tuple[str, int, str | None] | None:
+    return _CURRENT_FALLBACK.get()
+
+
+@contextmanager
+def fallback_attempt(chain_id: str, candidate: int, reason: str | None) -> Generator[None]:
+    token = _CURRENT_FALLBACK.set((chain_id, candidate, reason))
+    try:
+        yield
+    finally:
+        _CURRENT_FALLBACK.reset(token)
 
 
 def source_from_session_key(session_key: str | None) -> LLMUsageSource:

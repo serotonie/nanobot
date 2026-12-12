@@ -1,0 +1,36 @@
+name: Devcontainer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".devcontainer/**"
+      - "pyproject.toml"
+      - "webui/package.json"
+      - "webui/package-lock.json"
+      - ".github/workflows/devcontainer.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - ".devcontainer/**"
+      - "pyproject.toml"
+      - "webui/package.json"
+      - "webui/package-lock.json"
+      - ".github/workflows/devcontainer.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  devcontainer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build development image
+        run: docker build -t nanobot-dev -f .devcontainer/Dockerfile .
+      - name: Install dependencies and verify tooling
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "$PWD:/work" -w /work --entrypoint sh nanobot-dev -c \
+            "python -m venv .venv && .venv/bin/python -m pip install -e '.[dev]' && npm ci --prefix webui && .venv/bin/python -m pytest --version && bun --version && npm --prefix webui run build && cd webui && bun run check:imports"

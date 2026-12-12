@@ -26,7 +26,7 @@ For local interactive setup:
 2. Choose a known MCP server preset, or add a custom stdio, HTTP, or SSE server. For a custom OAuth server, choose **OAuth** under **Authentication**, save it, and click **Connect**. Presets such as Xmind, Notion, and Linear go straight to **Connect**. Approve access in the browser window. HTTPS and localhost WebUIs return automatically. From a remote plain-HTTP WebUI, copy the complete localhost callback URL from the browser address bar and paste it into nanobot.
 3. Limit the enabled tools when the server exposes more than the task needs.
 4. Save and restart when prompted.
-5. Mention the connected MCP server with `@` in the next message and ask for a small test action.
+5. Ask the agent to perform a small action using the connected server. An `@` mention is optional. Expand the chat activity to see which tool ran.
 
 <details>
 <summary>Manual configuration</summary>
@@ -58,6 +58,12 @@ Restart nanobot and ask a question that requires the MCP tool.
 - Use HTTP MCP only for endpoints you trust.
 - For deployment-managed OAuth servers, set `auth` to `oauth` and complete the browser connection from **Apps → MCP**.
 - Keep MCP server commands stable and versioned in deployment docs or scripts.
+
+### Home Assistant
+
+Home Assistant's Assist MCP endpoint uses its own OAuth client and discovery conventions. Configure `"auth": "oauth"` and `"oauthHomeAssistantUrl": "https://home.example.com"` on the MCP server, with `url` set to the Home Assistant `/api/mcp/assist` endpoint. The HTTPS origin must reach the same Home Assistant instance and be accessible to the browser. Nanobot's WebUI callback must also use HTTPS; Home Assistant verifies that the OAuth client ID and callback share an origin. Then connect the server in **Apps → MCP**.
+
+The browser authorization uses the configured HTTPS origin. Discovery, token exchange, refresh and MCP calls use the configured MCP server origin. If that origin is HTTP, tokens and MCP traffic travel unencrypted; allow an internal IP through `tools.ssrfWhitelist` only if you accept this risk. The whitelist applies to all nanobot outbound tools, not just this server.
 
 ## Security notes
 

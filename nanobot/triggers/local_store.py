@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import secrets
@@ -12,6 +13,7 @@ from typing import Any, cast
 from filelock import FileLock
 from loguru import logger
 
+from nanobot.triggers.invocation import trigger_command
 from nanobot.triggers.local_types import LocalTrigger, TriggerDelivery, TriggerRunRecord
 from nanobot.utils.helpers import atomic_write_text, truncate_text
 from nanobot.utils.run_records import write_run_record as write_automation_run_record
@@ -38,8 +40,9 @@ class TriggerDisabledError(TriggerStoreError):
 class LocalTriggerStore:
     """Persistent local triggers for one workspace."""
 
-    def __init__(self, workspace_path: Path):
-        self.workspace_path = Path(workspace_path)
+    def __init__(self, workspace_path: Path, *, gateway_workspace: str | None = None):
+        self._gateway_workspace = gateway_workspace
+        self.workspace_path = Path(workspace_path).expanduser().resolve()
         self.root = self.workspace_path / "triggers"
         self.store_path = self.root / "triggers.json"
         self.inbox_dir = self.root / "inbox"
@@ -47,6 +50,9 @@ class LocalTriggerStore:
         self.failed_dir = self.root / "failed"
         self.runs_dir = self.root / "runs"
         self._lock = FileLock(str(self.root / ".lock"))
+
+    def command_for(self, trigger_id: str) -> str:
+        return trigger_command(trigger_id, self.workspace_path, gateway_workspace=self._gateway_workspace)
 
     def create(
         self,
@@ -57,6 +63,7 @@ class LocalTriggerStore:
         session_key: str,
         sender_id: str = "trigger",
         origin_metadata: dict[str, Any] | None = None,
+        allow_silent_completion: bool = False,
     ) -> LocalTrigger:
         """Create a new session-bound local trigger."""
         clean_name = _clean_name(name)
@@ -81,6 +88,7 @@ class LocalTriggerStore:
                 session_key=session_key,
                 sender_id=sender_id.strip() or "trigger",
                 origin_metadata=dict(origin_metadata or {}),
+                allow_silent_completion=allow_silent_completion,
                 created_at_ms=now,
                 updated_at_ms=now,
             )
@@ -129,7 +137,10 @@ class LocalTriggerStore:
             self._save_triggers_unlocked(triggers)
             return trigger
 
-    def update(self, trigger_id: str, *, name: str | None = None) -> LocalTrigger | None:
+    def update(
+        self, trigger_id: str, *, name: str | None = None,
+        allow_silent_completion: bool | None = None,
+    ) -> LocalTrigger | None:
         """Update mutable trigger fields."""
         self._ensure_dirs()
         with self._lock:
@@ -139,6 +150,8 @@ class LocalTriggerStore:
                 return None
             if name is not None:
                 trigger.name = _clean_name(name)
+            if allow_silent_completion is not None:
+                trigger.allow_silent_completion = allow_silent_completion
             trigger.updated_at_ms = _now_ms()
             self._save_triggers_unlocked(triggers)
             return trigger
@@ -156,11 +169,15 @@ class LocalTriggerStore:
             self._delete_delivery_files_for_trigger_unlocked(trigger_id)
             return True
 
-    def enqueue(self, trigger_id: str, content: str) -> TriggerDelivery:
+    def enqueue(
+        self, trigger_id: str, content: str, *, idempotency_key: str | None = None,
+    ) -> TriggerDelivery:
         """Queue a delivery for the gateway process to consume."""
         trigger_id = trigger_id.strip()
         if not content.strip():
             raise ValueError("trigger message is required")
+        if idempotency_key is not None and not 1 <= len(idempotency_key) <= 200:
+            raise ValueError("invalid trigger idempotency key")
         self._ensure_dirs()
         with self._lock:
             triggers = self._load_triggers_unlocked()
@@ -169,6 +186,14 @@ class LocalTriggerStore:
                 raise TriggerNotFoundError(f"trigger not found: {trigger_id}")
             if not trigger.enabled:
                 raise TriggerDisabledError(f"trigger is disabled: {trigger_id}")
+            receipt: Path | None = None
+            if idempotency_key is not None:
+                digest = hashlib.sha256(f"{trigger_id}\0{idempotency_key}".encode()).hexdigest()
+                receipts = self.root / "receipts"
+                receipts.mkdir(mode=0o700, exist_ok=True)
+                receipt = receipts / f"{digest}.json"
+                if receipt.exists():
+                    return TriggerDelivery.from_dict(json.loads(receipt.read_text(encoding="utf-8")))
             delivery = TriggerDelivery(
                 id=f"tdl_{uuid.uuid4().hex[:12]}",
                 trigger_id=trigger_id,
@@ -188,6 +213,8 @@ class LocalTriggerStore:
                 trigger.last_message = _run_record_text(content)
                 trigger.updated_at_ms = delivery.created_at_ms
                 self._save_triggers_unlocked(triggers)
+                if receipt is not None:
+                    self._atomic_write(receipt, json.dumps(delivery.to_dict(), ensure_ascii=False))
             except BaseException:
                 path.unlink(missing_ok=True)
                 if run_record_path is not None:
@@ -295,6 +322,7 @@ class LocalTriggerStore:
         trigger: LocalTrigger | None = None,
         error: str | None = None,
         response: str | None = None,
+        silent: bool = False,
     ) -> Path:
         """Write the durable audit record for one local trigger delivery."""
         if trigger is None:
@@ -305,6 +333,8 @@ class LocalTriggerStore:
             record["error"] = _run_record_text(error)
         if response is not None:
             record["response"] = _run_record_text(response)
+        if silent:
+            record["silent"] = True
         return self.write_run_record(delivery.id, record)
 
     def _ensure_dirs(self) -> None:
@@ -374,7 +404,10 @@ class LocalTriggerStore:
         return True
 
     def _delete_delivery_files_for_trigger_unlocked(self, trigger_id: str) -> None:
-        for directory in (self.inbox_dir, self.processing_dir, self.failed_dir):
+        for directory in (self.inbox_dir, self.processing_dir, self.failed_dir,
+                          self.root / "receipts"):
+            if not directory.exists():
+                continue
             for path in directory.iterdir():
                 if not path.is_file():
                     continue

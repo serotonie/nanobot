@@ -2,8 +2,8 @@ import json
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from agent.session_helpers import make_agent_loop
 
-from nanobot.agent.loop import AgentLoop
 from nanobot.agent.tools.context import RequestContext, current_request_context, request_context
 from nanobot.agent.tools.cron import CronTool
 from nanobot.bus.queue import MessageBus
@@ -12,9 +12,70 @@ from nanobot.cron.binding import CronBinding, binding_revision
 from nanobot.cron.bound_runner import run_bound_cron_job
 from nanobot.cron.service import CronService
 from nanobot.cron.session_turns import CRON_TRIGGER_META
-from nanobot.cron.types import CronSchedule
+from nanobot.cron.types import CronJob, CronSchedule
 from nanobot.providers.base import GenerationSettings, LLMResponse, ToolCallRequest
 from nanobot.session.manager import SessionManager
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model_reply", ["NO_REPLY", "Attention needed", ""])
+async def test_bound_cron_silent_completion_and_failures(tmp_path, model_reply):
+    workspace = tmp_path / "workspace"
+    cron = CronService(tmp_path / "cron" / "jobs.json")
+    job = cron.add_job(
+        "Check", CronSchedule(kind="every", every_ms=86_400_000), "Notify only on changes",
+        session_key="signal:private", origin_channel="signal", origin_chat_id="private",
+    )
+    job = cron.update_job(job.id, allow_silent_completion=True)
+    assert isinstance(job, CronJob)
+    assert CronService(cron.store_path).list_jobs()[0].payload.allow_silent_completion
+    bus = MessageBus()
+    provider = MagicMock(aclose=AsyncMock())
+    provider.get_default_model.return_value = "test-model"
+    provider.generation = GenerationSettings(max_tokens=100)
+    provider.can_resume_conversation_state.return_value = False
+    provider.estimate_prompt_tokens.return_value = (100, "test")
+    provider.chat_stream_with_retry = AsyncMock(return_value=LLMResponse(content=model_reply))
+    agent = make_agent_loop(bus=bus, provider=provider, workspace=workspace, model="test-model")
+    agent.tools.get_definitions = MagicMock(return_value=[])
+    try:
+        if model_reply:
+            result = await run_bound_cron_job(job, agent=agent, cron=cron)
+            assert result.response == ("" if model_reply == "NO_REPLY" else model_reply)
+        else:
+            result = await run_bound_cron_job(job, agent=agent, cron=cron)
+            assert result.error
+        records = [json.loads(path.read_text()) for path in (cron.store_path.parent / "runs").glob("*.json")]
+        assert len(records) == 1
+        assert records[0]["status"] == ("error" if not model_reply else "ok")
+        assert records[0].get("silent", False) is (model_reply == "NO_REPLY")
+        outbound = []
+        while bus.outbound_size:
+            msg = await bus.consume_outbound()
+            if msg.event is None and msg.content:
+                outbound.append(msg.content)
+        if model_reply == "NO_REPLY":
+            assert outbound == []
+        elif model_reply:
+            assert outbound == [model_reply]
+    finally:
+        cron.stop()
+        await agent.aclose()
+
+
+@pytest.mark.asyncio
+async def test_bound_job_runs_with_its_saved_session_key(tmp_path):
+    cron = CronService(tmp_path / "jobs.json")
+    job = cron.add_job(
+        "Reminder", CronSchedule(kind="every", every_ms=86_400_000), "Take a break",
+        session_key="unified:default", origin_channel="telegram", origin_chat_id="old",
+    )
+    agent = MagicMock(submit_automation_turn=AsyncMock(return_value=None))
+
+    await run_bound_cron_job(job, agent=agent, cron=cron)
+    message = agent.submit_automation_turn.await_args.args[0]
+    assert message.session_key == "unified:default"
+    assert (message.channel, message.chat_id) == ("telegram", "old")
 
 
 @pytest.mark.asyncio
@@ -75,7 +136,7 @@ async def test_moved_cron_keeps_reply_send_and_prompt_prefix_contract(tmp_path, 
         return LLMResponse(content="Drink water")
 
     provider.chat_stream_with_retry = reply
-    agent = AgentLoop(bus=bus, provider=provider, workspace=workspace, model="test-model",
+    agent = make_agent_loop(bus=bus, provider=provider, workspace=workspace, model="test-model",
         session_manager=sessions, tools_config=Config().tools, cron_service=cron)
     await cron.start()
     try:
@@ -166,7 +227,7 @@ async def test_saved_cron_separates_source_chat_from_explicit_recipient(tmp_path
         return LLMResponse(content="Report")
 
     provider.chat_stream_with_retry = reply
-    agent = AgentLoop(bus=bus, provider=provider, workspace=workspace, model="test-model",
+    agent = make_agent_loop(bus=bus, provider=provider, workspace=workspace, model="test-model",
                       session_manager=sessions, tools_config=Config().tools, cron_service=cron)
     try:
         await run_bound_cron_job(job, agent=agent, cron=cron)

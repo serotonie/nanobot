@@ -7,14 +7,15 @@ import time
 import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Literal
 
 from loguru import logger
 
-from nanobot.bus.delivery import DeliveryRequest
+from nanobot.bus.delivery import PEER_DELIVERY_RUN_PREFIX, DeliveryRequest
 from nanobot.bus.events import OutboundMessage
+from nanobot.runtime_context import RUNTIME_CONTEXT_INPUT_META
 
 DeliveryStatus = Literal["pending", "sending", "sent", "failed", "unknown"]
 RETRY_SECONDS = 30
@@ -72,11 +73,12 @@ class DeliveryOutbox:
         if msg.delivery_id is not None:
             return
         delivery_id = uuid.uuid4().hex
-        data = asdict(msg)
+        data = asdict(replace(msg, sent=None))
+        data.pop("sent")  # A send acknowledgement belongs only to the current process.
         data["delivery_id"] = delivery_id
-        # Cron prompt audit data is already in the run record, not routing context.
+        # Prompt context belongs to the inbound turn, not the outbound envelope.
         data["metadata"] = {key: value for key, value in msg.metadata.items()
-                            if not key.startswith("_cron_")}
+                            if not key.startswith("_cron_") and key != RUNTIME_CONTEXT_INPUT_META}
         payload = json.dumps(data, ensure_ascii=False)
         if len(payload.encode("utf-8")) > MAX_PAYLOAD_BYTES:
             raise ValueError("Scheduled delivery exceeds the 1 MiB queue limit")
@@ -96,8 +98,10 @@ class DeliveryOutbox:
     @staticmethod
     def _prune(db: sqlite3.Connection, now: float) -> None:
         expired = db.execute("""UPDATE deliveries SET status='failed', payload=NULL,
-            error='expired', updated=? WHERE status='pending' AND created<=?""",
-                             (now, now - MAX_AGE_SECONDS)).rowcount
+            error='expired', updated=? WHERE status='pending' AND created<=?
+            AND substr(run_id, 1, ?) != ?""",
+                             (now, now - MAX_AGE_SECONDS,
+                              len(PEER_DELIVERY_RUN_PREFIX), PEER_DELIVERY_RUN_PREFIX)).rowcount
         if expired:
             logger.warning("{} scheduled deliveries expired; check the instance delivery store", expired)
         db.execute("DELETE FROM deliveries WHERE status NOT IN ('pending','sending') AND updated<?",

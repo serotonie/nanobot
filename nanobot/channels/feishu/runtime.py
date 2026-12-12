@@ -26,7 +26,7 @@ from rich.text import Text
 
 from nanobot.bus.delivery import ChannelNotReadyError
 from nanobot.bus.events import OutboundMessage
-from nanobot.bus.outbound_events import ProgressEvent
+from nanobot.bus.outbound_events import CommandResultEvent, ProgressEvent
 from nanobot.bus.queue import MessageBus
 from nanobot.channels.base import BaseChannel
 from nanobot.channels.contracts import ChannelInstanceSpec
@@ -451,6 +451,64 @@ def _extract_post_content(content_json: dict[str, Any]) -> tuple[str, list[str]]
                 return text or "", imgs
 
     return "", []
+
+
+def _extract_post_attachments(
+    content_json: dict[str, Any],
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Extract file attachments from a Feishu post (rich text) message.
+
+    Some Feishu ``post`` messages place a caption in ``content`` and
+    attachments in a ``files`` array that
+    ``_extract_post_content`` never reads, e.g.::
+
+        {"title": "",
+         "content": [[{"tag": "text", "text": "see attached"}]],
+         "files": [{"file_key": "file_v3_...", "file_name": "doc.pdf",
+                    "is_folder": false}]}
+
+    Handles the same three payload shapes as ``_extract_post_content``.
+    Returns ``(files, folders)``: entries with a usable ``file_key`` and
+    names of folders (``is_folder: true``), which are reported to the user
+    instead of attempting a file download.
+    """
+
+    def _files_in(block: Any) -> tuple[list[dict[str, Any]], list[str]] | None:
+        obj = _as_json_object(block)
+        if obj is None or "files" not in obj:
+            return None
+        files: list[dict[str, Any]] = []
+        folders: list[str] = []
+        for item in _as_json_list(obj.get("files")) or []:
+            entry = _as_json_object(item)
+            if entry is None:
+                continue
+            if entry.get("is_folder") is True:
+                name = entry.get("file_name")
+                folders.append(name if isinstance(name, str) and name else "folder")
+            elif isinstance(entry.get("file_key"), str) and entry["file_key"]:
+                files.append(entry)
+        return files, folders
+
+    root = content_json
+    post = _as_json_object(root.get("post"))
+    if post is not None:
+        root = post
+
+    found = _files_in(root)
+    if found is not None:
+        return found
+
+    for key in ("zh_cn", "en_us", "ja_jp"):
+        found = _files_in(root.get(key))
+        if found is not None:
+            return found
+    for val in root.values():
+        found = _files_in(val)
+        if found is not None:
+            return found
+
+    return [], []
 
 
 _ONBOARD_ACCOUNTS_URLS = {
@@ -1775,7 +1833,8 @@ class FeishuChannel(BaseChannel):
                 return None, f"[{msg_type}: download failed]"
 
             if not filename:
-                filename = fallback_filename
+                supplied_name = content_json.get("file_name")
+                filename = supplied_name if isinstance(supplied_name, str) and supplied_name else fallback_filename
 
             # Feishu voice messages are opus in OGG container.
             # Use .ogg extension for better Whisper compatibility.
@@ -2364,14 +2423,14 @@ class FeishuChannel(BaseChannel):
                 return
 
             if (
-                msg.content.strip() == "New session started."
+                isinstance(msg.event, CommandResultEvent)
+                and msg.event.outcome == "session_reset"
                 and msg.metadata.get("chat_type") == "p2p"
                 and not msg.media
                 and not msg.buttons
             ):
                 return
 
-            # Determine whether the first message should quote the user's message.
             # Only the very first send (media or text) in this call uses reply; subsequent
             # chunks/media fall back to plain create to avoid redundant quote bubbles.
             # Always target message_id — the Feishu Reply API keeps replies in the
@@ -2437,7 +2496,6 @@ class FeishuChannel(BaseChannel):
                     key = await loop.run_in_executor(None, self._upload_file_sync, file_path)
                     if key:
                         # Feishu's OpenAPI names video messages "media".
-                        # Use "audio" for audio, "media" for video, "file" for documents.
                         # Feishu requires these specific msg_types for inline playback.
                         if ext in self._AUDIO_EXTS:
                             media_type = "audio"
@@ -2584,6 +2642,20 @@ class FeishuChannel(BaseChannel):
                     if file_path:
                         media_paths.append(file_path)
                     content_parts.append(content_text)
+                # Some posts include files alongside the text and images.
+                post_files, post_folders = _extract_post_attachments(content_json)
+                for folder_name in post_folders:
+                    content_parts.append(
+                        f"[folder: {folder_name} — folder attachments cannot be downloaded; "
+                        "ask the user to send a zip archive]"
+                    )
+                for entry in post_files:
+                    file_path, content_text = await self._download_and_save_media(
+                        "file", entry, message_id
+                    )
+                    if file_path:
+                        media_paths.append(file_path)
+                    content_parts.append(content_text)
 
             elif msg_type in ("image", "audio", "file", "media"):
                 file_path, content_text = await self._download_and_save_media(
@@ -2645,16 +2717,13 @@ class FeishuChannel(BaseChannel):
                     _NEW_SESSION_DIVIDER_CONTENT,
                 )
 
-            # Build session key for conversation isolation.
-            # If topic_isolation is True: each topic gets its own session via root_id/message_id.
-            # If topic_isolation is False: all messages in group share the same session.
-            # Private chat: no override — same behavior as Telegram/Slack.
             if chat_type == "group":
                 if self.config.topic_isolation:
                     session_key = f"{self.name}:{chat_id}:{root_id or message_id}"
                 else:
                     session_key = f"{self.name}:{chat_id}"
             else:
+                # Private chats use the default session key.
                 session_key = None
 
             reply_to = chat_id if chat_type == "group" else sender_id
@@ -2689,7 +2758,6 @@ class FeishuChannel(BaseChannel):
 
     def _on_bot_p2p_chat_entered(self, data: Any) -> None:
         self.logger.debug("Bot entered p2p chat (user opened chat window)")
-        pass
 
     @staticmethod
     def _format_tool_hint_lines(tool_hint: str) -> str:

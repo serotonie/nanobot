@@ -11,7 +11,7 @@ import re
 import sqlite3
 import sys
 import uuid
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -34,10 +34,11 @@ _MAX_PENDING = 256
 class PeerOutbox:
     """Keep accepted messages until their peer turn completes or becomes uncertain."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, endpoint_fingerprint: str | None = None) -> None:
         if not path.is_absolute():
             raise ValueError("Peer outbox path must be absolute")
         self.path = path
+        self.endpoint_fingerprint = endpoint_fingerprint
 
     @contextmanager
     def _connect(self) -> Generator[sqlite3.Connection, None, None]:
@@ -53,11 +54,48 @@ class PeerOutbox:
                     content TEXT NOT NULL, status TEXT NOT NULL,
                     response TEXT, error TEXT, created INTEGER NOT NULL, turn_id TEXT NOT NULL
                 )""")
+                db.execute("""CREATE TABLE IF NOT EXISTS request_origins (
+                    message_id TEXT PRIMARY KEY REFERENCES messages(id),
+                    session_key TEXT NOT NULL, session_generation TEXT NOT NULL,
+                    trigger_id TEXT NOT NULL, notified_status TEXT, revision INTEGER NOT NULL DEFAULT 0
+                )""")
+                db.execute("""CREATE TABLE IF NOT EXISTS endpoint_binding (
+                    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                    fingerprint TEXT NOT NULL
+                )""")
                 yield db
         finally:
             db.close()
 
-    def enqueue(self, client_id: str, chat_id: str, content: str, message_id: str | None = None) -> str:
+    def bind_endpoint(self, fingerprint: str) -> None:
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT fingerprint FROM endpoint_binding WHERE singleton=1").fetchone()
+            if row is not None and row["fingerprint"] != fingerprint:
+                pending = db.execute(
+                    """SELECT 1 FROM messages LEFT JOIN request_origins ON messages.id=request_origins.message_id
+                       WHERE messages.status != 'completed'
+                       OR (request_origins.message_id IS NOT NULL AND
+                           (request_origins.notified_status IS NULL
+                            OR request_origins.notified_status != messages.status))
+                       LIMIT 1""",
+                ).fetchone()
+                if pending:
+                    raise RuntimeError("Peer destination changed while messages remain unresolved")
+            db.execute(
+                "INSERT OR REPLACE INTO endpoint_binding VALUES (1, ?)", (fingerprint,),
+            )
+
+    def _check_endpoint(self, db: sqlite3.Connection) -> None:
+        if self.endpoint_fingerprint is not None:
+            row = db.execute("SELECT fingerprint FROM endpoint_binding WHERE singleton=1").fetchone()
+            if row is None or row["fingerprint"] != self.endpoint_fingerprint:
+                raise RuntimeError("Peer destination changed; restart or reconfigure the request")
+
+    def enqueue(
+        self, client_id: str, chat_id: str, content: str, message_id: str | None = None,
+        *, origin: tuple[str, str, str] | None = None,
+    ) -> str:
         if message_id is None:
             message_id = uuid.uuid4().hex
         if (
@@ -69,13 +107,18 @@ class PeerOutbox:
             raise ValueError("Peer message is empty or exceeds 1 MiB")
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            self._check_endpoint(db)
             existing = db.execute(
                 "SELECT client_id, chat_id, content FROM messages WHERE id=?", (message_id,),
             ).fetchone()
             if existing is not None:
+                previous_origin = db.execute(
+                    "SELECT session_key, session_generation, trigger_id FROM request_origins WHERE message_id=?",
+                    (message_id,),
+                ).fetchone()
                 if (existing["client_id"], existing["chat_id"], existing["content"]) != (
                     client_id, chat_id, content,
-                ):
+                ) or (tuple(previous_origin) if previous_origin else None) != origin:
                     raise ValueError("Message ID is already associated with different content")
                 return message_id
             count = db.execute(
@@ -88,7 +131,46 @@ class PeerOutbox:
                 "CAST(strftime('%s','now') AS INTEGER), ?)",
                 (message_id, client_id, chat_id, content, uuid.uuid4().hex),
             )
+            if origin is not None:
+                if any(not value for value in origin):
+                    raise ValueError("Peer request origin is incomplete")
+                db.execute(
+                    "INSERT INTO request_origins (message_id, session_key, session_generation, trigger_id) "
+                    "VALUES (?, ?, ?, ?)",
+                    (message_id, *origin),
+                )
         return message_id
+
+    def get_for_session(self, message_id: str, session_key: str, generation: str) -> sqlite3.Row | None:
+        if not _ID.fullmatch(message_id):
+            raise ValueError("Invalid message ID")
+        with self._connect() as db:
+            return db.execute(
+                """SELECT messages.* FROM messages JOIN request_origins
+                   ON messages.id=request_origins.message_id
+                   WHERE messages.id=? AND request_origins.session_key=?
+                   AND request_origins.session_generation=?""",
+                (message_id, session_key, generation),
+            ).fetchone()
+
+    def pending_notifications(self) -> list[sqlite3.Row]:
+        with self._connect() as db:
+            return db.execute(
+                """SELECT messages.id, messages.status, messages.response, messages.error,
+                          request_origins.trigger_id, request_origins.revision
+                   FROM messages JOIN request_origins ON messages.id=request_origins.message_id
+                   WHERE messages.status IN ('completed', 'unknown')
+                   AND (request_origins.notified_status IS NULL
+                        OR request_origins.notified_status != messages.status)
+                   ORDER BY messages.rowid""",
+            ).fetchall()
+
+    def mark_notified(self, message_id: str, status: str, revision: int) -> None:
+        with self._connect() as db:
+            db.execute(
+                "UPDATE request_origins SET notified_status=? WHERE message_id=? AND revision=?",
+                (status, message_id, revision),
+            )
 
     def next_pending(self) -> sqlite3.Row | None:
         with self._connect() as db:
@@ -103,11 +185,19 @@ class PeerOutbox:
 
     def begin_send(self, message_id: str) -> None:
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._check_endpoint(db)
             changed = db.execute(
-                "UPDATE messages SET status='sending' WHERE id=? AND status='pending'", (message_id,),
+                "UPDATE messages SET status='sending', error=NULL WHERE id=? AND status='pending'", (message_id,),
             ).rowcount
         if changed != 1:
             raise RuntimeError("Peer message is no longer pending")
+
+    def defer(self, message_id: str, error: str) -> None:
+        with self._connect() as db:
+            db.execute(
+                "UPDATE messages SET error=? WHERE id=? AND status='pending'", (error, message_id),
+            )
 
     def finish(self, message_id: str, status: str, *, response: str | None = None, error: str | None = None) -> None:
         if status not in {"completed", "unknown"}:
@@ -142,10 +232,16 @@ class PeerOutbox:
         if not _ID.fullmatch(message_id):
             raise ValueError("Invalid message ID")
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             changed = db.execute(
                 "UPDATE messages SET status=?, error=NULL WHERE id=? AND status='unknown'",
                 ("pending" if retry else "completed", message_id),
             ).rowcount
+            if changed == 1:
+                db.execute(
+                    "UPDATE request_origins SET revision=revision+1, notified_status=NULL WHERE message_id=?",
+                    (message_id,),
+                )
         if changed != 1:
             raise ValueError("Peer message is not uncertain")
 
@@ -189,6 +285,7 @@ class PeerAutomationForwarder:
 async def run_peer_outbox(
     outbox: PeerOutbox, *, url: str, token_file: Path, admission: RuntimeAdmission,
     retry_seconds: float = 30,
+    notify: Callable[[], None] | None = None,
 ) -> None:
     """Run one worker; an interrupted submitted message is never retried automatically."""
     if not url or not str(token_file):
@@ -203,6 +300,8 @@ async def run_peer_outbox(
             await admission.wait_until_open()
             delay = False
             with admission.activity():
+                if notify is not None:
+                    notify()
                 item = outbox.next_pending()
                 if item is not None:
                     message_id = str(item["id"])
@@ -210,8 +309,8 @@ async def run_peer_outbox(
 
                     def before_send() -> None:
                         nonlocal submitted
-                        submitted = True
                         outbox.begin_send(message_id)
+                        submitted = True
 
                     try:
                         token = token_file.read_text(encoding="utf-8").strip()
@@ -228,6 +327,7 @@ async def run_peer_outbox(
                             outbox.finish(message_id, "unknown", error=type(exc).__name__)
                             logger.warning("Peer message {} has an uncertain outcome", message_id)
                         else:
+                            outbox.defer(message_id, type(exc).__name__)
                             logger.warning("Peer message {} deferred: {}", message_id, type(exc).__name__)
                         delay = True
                     else:

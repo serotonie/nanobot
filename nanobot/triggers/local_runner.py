@@ -138,6 +138,11 @@ async def _deliver_delivery(
         content=silent_completion_prompt(delivery.content) if trigger.allow_silent_completion else delivery.content,
         metadata=_delivery_metadata(trigger, delivery),
         session_key_override=trigger.session_key,
+        session_generation=(
+            trigger.origin_metadata.get("_peer_session_generation")
+            if isinstance(trigger.origin_metadata.get("_peer_session_generation"), str) else None
+        ),
+        require_existing_session="_peer_session_generation" in trigger.origin_metadata,
         allow_silent_completion=trigger.allow_silent_completion,
     )
     response = await submit_turn(msg)

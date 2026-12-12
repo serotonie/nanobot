@@ -13,6 +13,7 @@ from typing import Any, cast
 from filelock import FileLock
 from loguru import logger
 
+from nanobot.triggers.invocation import trigger_command
 from nanobot.triggers.local_types import LocalTrigger, TriggerDelivery, TriggerRunRecord
 from nanobot.utils.helpers import atomic_write_text, truncate_text
 from nanobot.utils.run_records import write_run_record as write_automation_run_record
@@ -39,8 +40,9 @@ class TriggerDisabledError(TriggerStoreError):
 class LocalTriggerStore:
     """Persistent local triggers for one workspace."""
 
-    def __init__(self, workspace_path: Path):
-        self.workspace_path = Path(workspace_path)
+    def __init__(self, workspace_path: Path, *, gateway_workspace: str | None = None):
+        self._gateway_workspace = gateway_workspace
+        self.workspace_path = Path(workspace_path).expanduser().resolve()
         self.root = self.workspace_path / "triggers"
         self.store_path = self.root / "triggers.json"
         self.inbox_dir = self.root / "inbox"
@@ -48,6 +50,9 @@ class LocalTriggerStore:
         self.failed_dir = self.root / "failed"
         self.runs_dir = self.root / "runs"
         self._lock = FileLock(str(self.root / ".lock"))
+
+    def command_for(self, trigger_id: str) -> str:
+        return trigger_command(trigger_id, self.workspace_path, gateway_workspace=self._gateway_workspace)
 
     def create(
         self,
@@ -82,8 +87,12 @@ class LocalTriggerStore:
                 chat_id=chat_id,
                 session_key=session_key,
                 sender_id=sender_id.strip() or "trigger",
+<<<<<<< HEAD
                 origin_metadata=dict(origin_metadata or {}),
                 allow_silent_completion=allow_silent_completion,
+=======
+                origin_metadata=origin_metadata or {},
+>>>>>>> 55265dcede0f97d79f2c68ad61aaa6164d4fe9b3
                 created_at_ms=now,
                 updated_at_ms=now,
             )

@@ -6,8 +6,11 @@ from pathlib import Path
 
 from nanobot.config.schema import (
     Config,
+<<<<<<< HEAD
     FallbackCandidate,
     InlineFallbackConfig,
+=======
+>>>>>>> 55265dcede0f97d79f2c68ad61aaa6164d4fe9b3
     ModelPresetConfig,
     ProviderConfig,
     RequestOverrides,
@@ -159,6 +162,7 @@ def _make_provider_core(
     return provider
 
 
+<<<<<<< HEAD
 def _inline_fallback_preset(
     primary: ModelPresetConfig,
     fallback: InlineFallbackConfig,
@@ -198,6 +202,13 @@ def _resolve_fallback_presets(config: Config, primary: ModelPresetConfig) -> lis
         else:
             presets.append(_inline_fallback_preset(primary, fallback))
     return presets
+=======
+def _resolve_fallback_presets(config: Config, primary: ModelPresetConfig) -> list[ModelPresetConfig]:
+    return [
+        config.model_presets[fallback] if isinstance(fallback, str) else fallback.to_preset(primary)
+        for fallback in config.agents.defaults.fallback_models
+    ]
+>>>>>>> 55265dcede0f97d79f2c68ad61aaa6164d4fe9b3
 
 
 def make_provider(

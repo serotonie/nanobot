@@ -14,11 +14,13 @@ import hashlib
 import json
 import mimetypes
 import re
+import threading
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections import OrderedDict
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeGuard, TypeVar, cast
 from urllib.parse import parse_qs, unquote, urlsplit, urlunsplit
 
 from loguru import logger
@@ -28,6 +30,7 @@ from websockets.http11 import Response
 
 from nanobot.agent.subagent import SubagentControlError
 from nanobot.agent.subagent_status import SubagentSessionError
+from nanobot.agent.tools.mcp_metadata import MCPRuntimeSnapshot
 from nanobot.command.application import builtin_command_palette
 from nanobot.context_graph import ContextGraph
 from nanobot.runtime_admission import RuntimeMaintenanceError
@@ -98,7 +101,7 @@ from nanobot.webui.mutation import MutationResult
 from nanobot.webui.recovery import RecoveryActionError
 from nanobot.webui.session_automations import serialize_automation_jobs
 from nanobot.webui.session_context import session_context_payload
-from nanobot.webui.session_identity import is_webui_session_key
+from nanobot.webui.session_identity import is_webui_session_key, webui_chat_id
 from nanobot.webui.session_list_index import (
     WEBUI_SESSION_INDEX_INTERNAL_FIELDS,
     indexed_workspace_scope,
@@ -132,7 +135,7 @@ from nanobot.webui.transcript import (
     build_webui_trace_detail_response,
     webui_transcript_revision,
 )
-from nanobot.webui.workspace_browser import browse_workspace_directories
+from nanobot.webui.workspace_browser import browse_workspace_directories, workspace_locations
 from nanobot.webui.workspaces import WebUIWorkspaceController
 
 _SLOW_WEBUI_HTTP_LOG_MS = 1_000
@@ -274,10 +277,54 @@ class _HistoryProjection(Protocol[_ProjectionResult]):
     def __call__(self, request: WsRequest, key: str, /, *, history: HistoryReader) -> _ProjectionResult: ...
 
 
+_ThreadCacheKey = tuple[str, str, bool, int, int]
+
+
 @dataclass
 class _PreparedThreadResponse:
     data: dict[str, Any]
     headers: list[tuple[str, str]]
+    cache_key: _ThreadCacheKey | None = None
+
+
+_DEFAULT_BUILD_WEBUI_THREAD_RESPONSE = build_webui_thread_response
+_THREAD_CACHE_LOCK = threading.Lock()
+_THREAD_CACHE_MAX_ENTRIES = 64
+_THREAD_CACHE_MAX_BYTES = 16 * 1024 * 1024
+_THREAD_ENCODED_CACHE: OrderedDict[_ThreadCacheKey, tuple[bytes, list[tuple[str, str]]]] = OrderedDict()
+_thread_cache_bytes = 0
+
+
+def _get_cached_thread_bytes(
+    key: _ThreadCacheKey,
+) -> tuple[bytes, list[tuple[str, str]]] | None:
+    with _THREAD_CACHE_LOCK:
+        entry = _THREAD_ENCODED_CACHE.get(key)
+        if entry is not None:
+            _THREAD_ENCODED_CACHE.move_to_end(key)
+        return entry
+
+
+def _put_cached_thread_bytes(
+    key: _ThreadCacheKey,
+    body: bytes,
+    extra_headers: list[tuple[str, str]],
+) -> None:
+    global _thread_cache_bytes
+    if len(body) > _THREAD_CACHE_MAX_BYTES // 4:
+        return
+    with _THREAD_CACHE_LOCK:
+        existing = _THREAD_ENCODED_CACHE.pop(key, None)
+        if existing is not None:
+            _thread_cache_bytes -= len(existing[0])
+        _THREAD_ENCODED_CACHE[key] = (body, extra_headers)
+        _thread_cache_bytes += len(body)
+        while (
+            len(_THREAD_ENCODED_CACHE) > _THREAD_CACHE_MAX_ENTRIES
+            or _thread_cache_bytes > _THREAD_CACHE_MAX_BYTES
+        ):
+            _, (evicted, _) = _THREAD_ENCODED_CACHE.popitem(last=False)
+            _thread_cache_bytes -= len(evicted)
 
 
 def _encode_thread_response(data: dict[str, Any], *, graph_references: bool, **kwargs: Any) -> Response:
@@ -348,10 +395,12 @@ class GatewayHTTPHandler:
         automation_routes: WebUIAutomationRoutes,
         channel_feature_action: Callable[..., Any] | None = None,
         channel_runtime_status: Callable[[], dict[str, Any]] | None = None,
-        mcp_runtime_status: Callable[[], Mapping[str, str]] | None = None,
+        mcp_runtime_snapshot: Callable[[], MCPRuntimeSnapshot] | None = None,
         mcp_reload: Callable[[], Awaitable[dict[str, Any]]] | None = None,
+        mcp_apply_proxy: Callable[[str, str], None] | None = None,
         image_generation_reload: Callable[[], Awaitable[dict[str, Any]]] | None = None,
         skill_state_action: Callable[[set[str]], None] | None = None,
+        request_gateway_stop: Callable[[], None] | None = None,
         recovery_action: (
             Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]] | None
         ) = None,
@@ -381,6 +430,7 @@ class GatewayHTTPHandler:
         )
         self.skill_state_action = skill_state_action
         self.recovery_action = recovery_action
+        self.request_gateway_stop = request_gateway_stop
         self.subagent_manager = subagent_manager
         self.discard_session = discard_session
         self._skill_install_lock = asyncio.Lock()
@@ -404,12 +454,17 @@ class GatewayHTTPHandler:
             runtime_capabilities=self._capabilities,
             channel_feature_action=channel_feature_action,
             channel_runtime_status=channel_runtime_status,
-            mcp_runtime_status=mcp_runtime_status,
+            mcp_runtime_snapshot=mcp_runtime_snapshot,
             mcp_reload=mcp_reload,
+            mcp_apply_proxy=mcp_apply_proxy,
             image_generation_reload=image_generation_reload,
             mcp_oauth_redirect_uri=self._mcp_oauth_redirect_uri,
         )
 
+    def gateway_identity(self) -> dict[str, object]:
+        from nanobot.webui.client_contract import gateway_identity
+
+        return gateway_identity(self.tokens.instance_id, can_stop_gateway=self.request_gateway_stop is not None)
 
     def check_api_token(self, request: WsRequest) -> bool:
         if getattr(request, "_nanobot_trusted_proxy_authenticated", False):
@@ -456,6 +511,8 @@ class GatewayHTTPHandler:
             with self.bus.admission.activity():
                 if action.startswith("settings."):
                     return await self.settings_routes.dispatch_mutation(connection, headers, action, params)
+                if action == "sessions.archive":
+                    return await self._handle_sessions_archive(payload)
                 if action == "session.delete":
                     key = payload.get("key")
                     if not isinstance(key, str) or not key.strip():
@@ -566,6 +623,7 @@ class GatewayHTTPHandler:
                 self._serve_static,
                 got,
                 accept_encoding=_combined_list_header(request.headers, "Accept-Encoding"),
+                if_none_match=_case_insensitive_header(request.headers, "If-None-Match"),
             )
             if response is not None:
                 return response
@@ -687,9 +745,7 @@ class GatewayHTTPHandler:
             elif not is_local_browser:
                 return _http_error(403, "bootstrap is localhost-only")
 
-        from nanobot.webui.client_contract import gateway_identity
-
-        terminal = gateway_identity(self.tokens.instance_id)
+        terminal = self.gateway_identity()
         if terminal_probe:
             # Capability probing does not allocate credentials or acquire client leases.
             return _http_json_response(terminal, extra_headers=_NO_STORE_HEADERS)
@@ -766,7 +822,7 @@ class GatewayHTTPHandler:
         return f"{scheme}://{host}{expected_path}"
 
     def _mcp_oauth_redirect_uri(self, headers: Any) -> str:
-        from nanobot.agent.tools.mcp_oauth import MCP_OAUTH_CALLBACK_PATH
+        from nanobot.agent.tools.mcp_oauth_contract import MCP_OAUTH_CALLBACK_PATH
 
         public_ws_url = urlsplit(self._bootstrap_ws_url(headers))
         scheme = "https" if public_ws_url.scheme == "wss" else "http"
@@ -806,7 +862,7 @@ class GatewayHTTPHandler:
 
         m = _SESSION_AUTOMATIONS_RE.match(got)
         if m:
-            return self._handle_session_automations(request, m.group(1))
+            return await asyncio.to_thread(self._handle_session_automations, request, m.group(1))
 
         m = _SESSION_SUBAGENT_THREAD_RE.fullmatch(got)
         if m:
@@ -899,7 +955,11 @@ class GatewayHTTPHandler:
                 text, workspace_path=scope.project_path,
             ),
         )
-        return _http_json_response(data, extra_headers=_NO_STORE_HEADERS)
+        return _http_json_response(
+            data,
+            accept_encoding=_combined_list_header(request.headers, "Accept-Encoding"),
+            extra_headers=_NO_STORE_HEADERS,
+        )
 
     async def _handle_session_context_get(self, request: WsRequest, key: str) -> Response:
         decoded_key = self._authorize_websocket_session(request, key)
@@ -913,41 +973,53 @@ class GatewayHTTPHandler:
         )
         if session is None:
             return _http_error(404, "session not found")
-        return _http_json_response(session_context_payload(session))
+        return _http_json_response(await asyncio.to_thread(session_context_payload, session))
+
+    async def _handle_sessions_archive(self, payload: dict[str, Any]) -> MutationResult:
+        keys, archived = payload.get("keys"), payload.get("archived")
+        if not isinstance(archived, bool):
+            return MutationResult.failure(400, "archived must be a boolean")
+        if not _is_archive_key_list(keys):
+            return MutationResult.failure(400, "keys must be an array of WebUI session keys")
+        if self.session_manager is None:
+            return MutationResult.failure(503, "session manager unavailable")
+        await ensure_webui_archives_imported(self.session_manager.state)
+        await self.session_manager.state.set_archived(keys, archived)
+        return MutationResult.success({"ok": True})
 
     async def _handle_sessions_list(self, request: WsRequest) -> Response:
         if not self.check_api_token(request):
             return _http_error(401, "Unauthorized")
         if self.session_manager is None:
             return _http_error(503, "session manager unavailable")
+        query_params = parse_qs(urlsplit(request.path).query, keep_blank_values=True)
+        if query_params.get("view") == ["workbench-keys"]:
+            # Capture drafts first: accepting their first message moves them into the store.
+            keys = self.workspaces.staged_chat_keys()
+            keys.update(await self.session_manager.state.webui_history_keys())
+            return _http_json_response({"keys": sorted(keys)}, extra_headers=_NO_STORE_HEADERS)
+        values = query_params.get("archived")
+        if values is not None and values not in (["true"], ["false"]):
+            return _http_error(400, "archived must be true or false")
+        archived = None if values is None else values == ["true"]
+        await ensure_webui_archives_imported(self.session_manager.state)
         accept_encoding = _combined_list_header(request.headers, "Accept-Encoding")
 
-        def render(stored: list[dict[str, Any]]) -> Response | None:
-            payload = self._sessions_list_from_snapshot(stored)
-            if payload is None:
-                return None
-            return _http_json_response(payload, accept_encoding=accept_encoding)
+        resolver = SessionHandleResolver(self.session_manager)
 
-        response = await self.session_manager.state.query_metadata(render)
-        if response is None:
-            handles = await SessionHandleResolver(self.session_manager).alist_all_by_key()
+        def render(handles: dict[str, SessionHandle], stored: list[dict[str, Any]]) -> Response:
+            return _http_json_response(self._sessions_list_payload(handles, stored), accept_encoding=accept_encoding)
 
-            def render_allocated(stored: list[dict[str, Any]]) -> Response:
-                return _http_json_response(
-                    self._sessions_list_payload(handles, stored), accept_encoding=accept_encoding,
-                )
+        def snapshot(stored: list[dict[str, Any]], headers: list[dict[str, Any]]) -> Response | None:
+            handles = resolver.handles_from_metadata(stored, headers=headers)
+            return render(handles, stored) if handles is not None else None
 
-            response = await self.session_manager.state.query_metadata(render_allocated)
-        return response
-
-    def _sessions_list_from_snapshot(
-        self, stored_sessions: list[dict[str, Any]],
-    ) -> dict[str, Any] | None:
-        assert self.session_manager is not None
-        handles = SessionHandleResolver(self.session_manager).handles_from_metadata(stored_sessions)
-        if handles is None:
-            return None
-        return self._sessions_list_payload(handles, stored_sessions)
+        state = self.session_manager.state
+        response = await state.query_webui_catalog(snapshot, archived=archived)
+        if response is not None:
+            return response
+        handles = await resolver.alist_all_by_key()
+        return await state.query_metadata(lambda stored: render(handles, stored), archived=archived, webui_only=True)
 
     def _sessions_list_payload(
         self,
@@ -1080,6 +1152,12 @@ class GatewayHTTPHandler:
                     accept_encoding=_combined_list_header(request.headers, "Accept-Encoding"),
                     extra_headers=prepared.headers, metrics=diagnostics.response,
                 )
+                if prepared.cache_key is not None and response.status_code == 200:
+                    cached_headers = list(prepared.headers)
+                    cached_headers.append(("Vary", "Accept-Encoding"))
+                    if response.headers.get("Content-Encoding") == "gzip":
+                        cached_headers.append(("Content-Encoding", "gzip"))
+                    _put_cached_thread_bytes(prepared.cache_key, bytes(response.body), cached_headers)
             else:
                 response = prepared
         finally:
@@ -1172,6 +1250,8 @@ class GatewayHTTPHandler:
             websocket_turn_transcript_persistence_failed(chat_id)
         )
         include_model_requests = _query_first(query, "include_model_requests") == "1"
+        source_version = history.session_version
+        scope_payload = scope.payload()
         revision_variant = {
             "include_model_requests": include_model_requests,
             "context_graph_encoding": _query_first(query, "context_graph_encoding"),
@@ -1185,14 +1265,36 @@ class GatewayHTTPHandler:
             "direction": direction,
             "gateway_instance": self.tokens.instance_id,
             "limit": limit,
-            "session_version": self._read_session_version(decoded_key),
-            "workspace_scope": scope.payload(),
+            "session_version": source_version,
+            "workspace_scope": scope_payload,
         }
-        initial_revision = webui_transcript_revision(decoded_key, history=history, variant=revision_variant)
-        if initial_revision is not None:
-            etag = _quoted_etag(initial_revision)
+        revision = webui_transcript_revision(decoded_key, history=history, variant=revision_variant)
+        thread_cache_key: _ThreadCacheKey | None = None
+        if revision is not None:
+            etag = _quoted_etag(revision)
             if _etag_matches(_case_insensitive_header(request.headers, "If-None-Match"), etag):
                 return _http_response(b"", status=304, extra_headers=[*_NO_STORE_HEADERS, ("ETag", etag)])
+            if active_turn_id is None and build_webui_thread_response is _DEFAULT_BUILD_WEBUI_THREAD_RESPONSE:
+                from nanobot.webui.transcript import transcript_page_budget
+
+                want_gzip = _accepts_gzip(_combined_list_header(request.headers, "Accept-Encoding"))
+                max_page_records, max_page_bytes = transcript_page_budget()
+                thread_cache_key = (
+                    str(history.storage_path),
+                    revision,
+                    want_gzip,
+                    max_page_records,
+                    max_page_bytes,
+                )
+                cached_entry = _get_cached_thread_bytes(thread_cache_key)
+                if cached_entry is not None:
+                    cached_body, cached_headers = cached_entry
+                    return _http_response(
+                        cached_body,
+                        status=200,
+                        content_type="application/json; charset=utf-8",
+                        extra_headers=cached_headers,
+                    )
         build_started = time.perf_counter()
         replay_stats = diagnostics.transcript if diagnostics is not None else TranscriptReplayStats()
         data = build_webui_thread_response(
@@ -1204,7 +1306,7 @@ class GatewayHTTPHandler:
                 workspace_path=scope.project_path,
             ),
             session_messages_loader=lambda: self._read_session_messages(decoded_key),
-            session_version_loader=lambda: self._read_session_version(decoded_key),
+            session_version_loader=lambda: source_version,
             active_turn_started_at=active_turn_started_at,
             active_turn_id=active_turn_id,
             active_turn_transcript_persistence_failed=(
@@ -1220,15 +1322,13 @@ class GatewayHTTPHandler:
             diagnostics.build_ms = (time.perf_counter() - build_started) * 1000
         if data is None:
             return _http_error(404, "webui thread not found")
-        data["workspace_scope"] = scope.payload()
-        revision_variant["session_version"] = self._read_session_version(decoded_key)
-        final_revision = webui_transcript_revision(decoded_key, history=history, variant=revision_variant)
+        data["workspace_scope"] = scope_payload
         response_headers = list(_NO_STORE_HEADERS)
-        if final_revision is not None and final_revision == initial_revision:
-            response_headers.append(("ETag", _quoted_etag(final_revision)))
-            data["revision"] = final_revision
+        if revision is not None:
+            response_headers.append(("ETag", _quoted_etag(revision)))
+            data["revision"] = revision
         return _PreparedThreadResponse(
-            data=data, headers=response_headers,
+            data=data, headers=response_headers, cache_key=thread_cache_key,
         )
 
     def _handle_webui_trace_detail_get(self, request: WsRequest, decoded_key: str, *, history: HistoryReader) -> Response:
@@ -1264,13 +1364,20 @@ class GatewayHTTPHandler:
             if is_probe and not metadata_only and e.status in {400, 403, 404, 413, 415}:
                 return _http_json_response({"available": False}, extra_headers=_NO_STORE_HEADERS)
             return _http_error(e.status, e.message)
-        return _http_json_response(payload, extra_headers=_NO_STORE_HEADERS)
+        return _http_json_response(
+            payload,
+            accept_encoding=_combined_list_header(request.headers, "Accept-Encoding"),
+            extra_headers=_NO_STORE_HEADERS,
+        )
 
     def _handle_session_automations(self, request: WsRequest, key: str) -> Response:
         decoded_key = self._authorize_websocket_session(request, key)
         if isinstance(decoded_key, Response):
             return decoded_key
-        return _http_json_response(self.automation_routes.session_payload(decoded_key))
+        return _http_json_response(
+            self.automation_routes.session_payload(decoded_key),
+            accept_encoding=_combined_list_header(request.headers, "Accept-Encoding"),
+        )
 
     async def _handle_session_delete(self, key: str, params: MutationParams) -> MutationResult:
         if self.session_manager is None:
@@ -1280,9 +1387,12 @@ class GatewayHTTPHandler:
             return MutationResult.failure(400, "invalid session key")
         if not _is_websocket_channel_session_key(decoded_key):
             return MutationResult.failure(404, "session not found")
-        delete_automations = (_mutation_text(params, "delete_automations") or "").lower()
+        confirmed_ids = params.values.get("confirmed_automation_ids", [])
+        if not _is_string_list(confirmed_ids):
+            return MutationResult.failure(400, "invalid confirmed automation IDs")
         automation_jobs = self.automation_routes.session_jobs(decoded_key)
-        if automation_jobs and delete_automations not in {"1", "true", "yes"}:
+        # A new binding during the undo window needs its own confirmation.
+        if not {job.id for job in automation_jobs}.issubset(confirmed_ids):
             return MutationResult.success(
                 {
                     "deleted": False,
@@ -1347,15 +1457,20 @@ class GatewayHTTPHandler:
     def _handle_commands(self, request: WsRequest) -> Response:
         if not self.check_api_token(request):
             return _http_error(401, "Unauthorized")
-        return _http_json_response({"commands": builtin_command_palette()})
+        return _http_json_response(
+            {"commands": builtin_command_palette()},
+            accept_encoding=_combined_list_header(request.headers, "Accept-Encoding"),
+        )
 
     def _handle_workspaces(self, connection: Any, request: WsRequest) -> Response:
         if not self.check_api_token(request):
             return _http_error(401, "Unauthorized")
+        payload = self.workspaces.payload(can_change_project=True)  # Owner API authentication above.
+        if _query_first(_parse_query(request.path), "locations") == "1":
+            payload["locations"] = workspace_locations()
         return _http_json_response(
-            self.workspaces.payload(
-                can_change_project=True,  # This HTTP route requires owner API authentication.
-            )
+            payload,
+            accept_encoding=_combined_list_header(request.headers, "Accept-Encoding"),
         )
 
     def _handle_workspace_favorite(self, payload: dict[str, Any]) -> MutationResult:
@@ -1389,7 +1504,10 @@ class GatewayHTTPHandler:
             )
         except WorkspaceScopeError as exc:
             return _http_error(exc.status, exc.message)
-        return _http_json_response(dict(payload))
+        return _http_json_response(
+            dict(payload),
+            accept_encoding=_combined_list_header(request.headers, "Accept-Encoding"),
+        )
 
     async def _load_webui_skills(self) -> dict[str, Any]:
         return await asyncio.to_thread(
@@ -1401,7 +1519,10 @@ class GatewayHTTPHandler:
     async def _handle_webui_skills(self, request: WsRequest) -> Response:
         if not self.check_api_token(request):
             return _http_error(401, "Unauthorized")
-        return _http_json_response(await self._load_webui_skills())
+        return _http_json_response(
+            await self._load_webui_skills(),
+            accept_encoding=_combined_list_header(request.headers, "Accept-Encoding"),
+        )
 
     async def _handle_webui_skills_search(self, request: WsRequest) -> Response:
         if not self.check_api_token(request):
@@ -1565,7 +1686,10 @@ class GatewayHTTPHandler:
         )
         if payload is None:
             return _http_error(404, "skill not found")
-        return _http_json_response(payload)
+        return _http_json_response(
+            payload,
+            accept_encoding=_combined_list_header(request.headers, "Accept-Encoding"),
+        )
 
     async def _handle_webui_sidebar_state(self, request: WsRequest) -> Response:
         if not self.check_api_token(request):
@@ -1575,7 +1699,10 @@ class GatewayHTTPHandler:
         except (OSError, ValueError):
             self._log.exception("failed to read webui sidebar state")
             return _http_error(500, "failed to read sidebar state")
-        return _http_json_response(state)
+        return _http_json_response(
+            state,
+            accept_encoding=_combined_list_header(request.headers, "Accept-Encoding"),
+        )
 
     async def _handle_webui_sidebar_state_update(self, payload: dict[str, Any]) -> MutationResult:
         state_value = payload.get("state")
@@ -1606,6 +1733,7 @@ class GatewayHTTPHandler:
         request_path: str,
         *,
         accept_encoding: str = "",
+        if_none_match: str = "",
     ) -> Response | None:
         assert self.static_dist_path is not None
         rel = request_path.lstrip("/")
@@ -1641,22 +1769,70 @@ class GatewayHTTPHandler:
                 response_path = gzip_candidate
                 extra_headers.append(("Content-Encoding", "gzip"))
         try:
-            body = response_path.read_bytes()
+            stat = response_path.stat()
+            etag = f'W/"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
+            if candidate.name == "index.html":
+                cache = "no-cache"
+            else:
+                cache = "public, max-age=31536000, immutable"
+            extra_headers.append(("ETag", etag))
+            if if_none_match and _etag_matches(if_none_match, etag):
+                return _http_response(
+                    b"",
+                    status=304,
+                    content_type=f"{ctype}; charset=utf-8" if utf8_text else ctype,
+                    extra_headers=[("Cache-Control", cache), *extra_headers],
+                )
+            body = _read_static_bytes_cached(response_path, stat.st_mtime_ns, stat.st_size)
         except OSError as e:
             self._log.warning("static: failed to read {}: {}", response_path, e)
             return _http_error(500, "Internal Server Error")
         if utf8_text:
             ctype = f"{ctype}; charset=utf-8"
-        if candidate.name == "index.html":
-            cache = "no-cache"
-        else:
-            cache = "public, max-age=31536000, immutable"
         return _http_response(
             body,
             status=200,
             content_type=ctype,
             extra_headers=[("Cache-Control", cache), *extra_headers],
         )
+
+
+_STATIC_CACHE_LOCK = threading.Lock()
+_STATIC_CACHE_MAX_ENTRIES = 256
+_STATIC_CACHE_MAX_BYTES = 32 * 1024 * 1024
+_STATIC_CACHE: OrderedDict[tuple[str, int, int], bytes] = OrderedDict()
+_static_cache_bytes = 0
+
+
+def _read_static_bytes_cached(path: Path, mtime_ns: int, size: int) -> bytes:
+    global _static_cache_bytes
+    key = (str(path), mtime_ns, size)
+    with _STATIC_CACHE_LOCK:
+        cached = _STATIC_CACHE.get(key)
+        if cached is not None:
+            _STATIC_CACHE.move_to_end(key)
+            return cached
+    data = path.read_bytes()
+    if len(data) <= _STATIC_CACHE_MAX_BYTES // 4:
+        with _STATIC_CACHE_LOCK:
+            if key not in _STATIC_CACHE:
+                _STATIC_CACHE[key] = data
+                _static_cache_bytes += len(data)
+                while (
+                    len(_STATIC_CACHE) > _STATIC_CACHE_MAX_ENTRIES
+                    or _static_cache_bytes > _STATIC_CACHE_MAX_BYTES
+                ):
+                    _, evicted = _STATIC_CACHE.popitem(last=False)
+                    _static_cache_bytes -= len(evicted)
+    return data
+
+
+def _is_string_list(value: object) -> TypeGuard[list[str]]:
+    return isinstance(value, list) and all(isinstance(item, str) for item in cast(list[object], value))
+
+
+def _is_archive_key_list(value: object) -> TypeGuard[list[str]]:
+    return _is_string_list(value) and all(_API_KEY_RE.fullmatch(key) and webui_chat_id(key) for key in value)
 
 
 def _is_websocket_channel_session_key(key: str) -> bool:

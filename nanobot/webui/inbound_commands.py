@@ -759,6 +759,10 @@ class WebUICommandRouter:
             metadata["webui"] = True
             metadata.update(self._transcripts.client_turn_metadata(envelope.get("turn_id")))
         trusted_webui = metadata.get("webui") is True and connection in self._webui_connections
+        if trusted_webui:
+            from nanobot.bus.events import INBOUND_META_TRUSTED_WEBUI
+
+            metadata[INBOUND_META_TRUSTED_WEBUI] = True
         # The settings Restart button uses the existing silent command protocol.
         # Its routing chat ID is not a new conversation or a workspace update.
         restart_control = (

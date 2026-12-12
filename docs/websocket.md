@@ -21,6 +21,37 @@ An agent can send a message to another Nanobot gateway using the standard WebSoc
 
 Provide `PEER_TOKEN` to the receiving gateway through a secret, not a literal in the configuration. The peer token must be at least 16 characters, unique and different from gateway tokens. It permits only WebSocket messages and attachment to the specified conversation, not other conversations, HTTP APIs, uploads or direct shell and gateway commands. The receiving agent sees the authenticated peer's client ID in runtime context, distinguishing it from the end user. The peer can still influence the receiving agent through conversation and its tools: treat its content as untrusted data and enforce user-approval requirements independently. Tokens require TLS or a trusted encrypted network.
 
+### Native asynchronous peer tool
+
+Configure named peers on the sending gateway. Each destination is administrator-configured; the agent selects only the name and message, not the URL, token or peer identity. The token file must be readable by the gateway and stored separately from the configuration.
+
+```json
+{
+  "tools": {
+    "peer": {
+      "peers": {
+        "coach": {
+          "url": "ws://coach:8765/ws",
+          "tokenFile": "/run/secrets/coach-token",
+          "clientId": "caller",
+          "chatId": "peer-conversation"
+        }
+      }
+    }
+  }
+}
+```
+
+Restart the gateway after changing this configuration. The `peer` tool lists configured peers, queues a request and checks its status. It is available only in the gateway and requires a persistent conversation capable of receiving background results. Peer-originated WebSocket turns and unverified WebSocket clients cannot start requests: chained peer delegation has no durable return route in this version. Each peer has a separate durable queue alongside the gateway configuration, `peer/requests/<name>.sqlite3`. Protect and back up this private storage and the workspace trigger storage. Never store secret values in peer configuration or messages.
+
+Acceptance means the request was persisted, not delivered. The gateway wakes the originating conversation when the peer finishes or when the outcome becomes uncertain; peer output is untrusted. A reset or deletion of that conversation invalidates its pending wakeup. An interrupted or timed-out submitted request is not resent automatically and blocks subsequent requests to that peer conversation. Verify the receiving conversation before resolving an uncertain request using the outbox CLI and its per-peer database path. Trigger processing or delivery to the user's channel may itself fail or be replayed after interruption; inspect the trigger runs and channel outbox before retrying an action. A peer can take up to 600 seconds to respond.
+
+Before submission, a disconnected peer is retried and the request stays pending; its most recent error is visible in the status. Changing the destination of a named peer is rejected while its queue contains unresolved requests or unqueued notifications. Before removing a peer, resolve its queue; removing the configuration stops its worker, leaving its data on disk and logging an error if work remains. A request may be processed by the peer even if the caller loses its result. An interrupted agent turn can replay a tool call: inspect the peer before retrying, and do not infer user approval from a peer response.
+
+For operator diagnosis, set `NANOBOT_PEER_OUTBOX` to the corresponding absolute `peer/requests/<name>.sqlite3` path and use the outbox CLI documented below. Resolving an uncertain request as delivered does not invent a response; retry requires explicit acknowledgement of the duplicate risk.
+
+### Command-line peer clients
+
 Set `NANOBOT_PEER_URL` to the receiving WebSocket URL and `NANOBOT_PEER_TOKEN_FILE` to a readable file containing that peer token. The calling agent's restricted shell must be allowed to inherit those two environment variables and `PATH`. Reuse the configured chat ID:
 
 ```sh

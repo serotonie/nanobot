@@ -126,6 +126,7 @@ class PeerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(answer, "Hello coach")
                 metadata = channel.webui_dispatch_message.await_args.kwargs["metadata"]
                 self.assertTrue(metadata["_delivery_run_id"].startswith("peer:peer-chat:"))
+                self.assertNotIn("_trusted_webui", metadata)
                 peer_context = metadata["_runtime_context_blocks"][0]
                 self.assertEqual(peer_context.source, "authenticated_peer")
                 self.assertIn('"coach"', peer_context.content)

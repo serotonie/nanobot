@@ -587,6 +587,10 @@ def _run_claimed_gateway(
 
     tools = ToolRegistry()
     register_image_generation_tool(config, tools, workspace=config.workspace_path)
+    if config.tools.peer.peers:
+        from nanobot.agent.tools.peer import PeerTool
+
+        tools.register(PeerTool(config.tools.peer, Path(config_path).parent, trigger_store))
     mcp_provider = MCPProvider.from_config(config, tools, trigger_store=trigger_store)
 
     recovery = RecoveryCoordinator(
@@ -1082,6 +1086,32 @@ def _run_claimed_gateway(
                     ),
                     name="nanobot-peer-outbox",
                 ))
+            from nanobot.channels.websocket.peer_requests import warn_orphaned_peer_requests
+
+            warn_orphaned_peer_requests(Path(config_path).parent, set(config.tools.peer.peers))
+            if config.tools.peer.peers:
+                import sqlite3
+
+                from nanobot.channels.websocket.peer_outbox import run_peer_outbox
+                from nanobot.channels.websocket.peer_requests import (
+                    notify_peer_results,
+                    peer_outbox,
+                )
+
+                for peer_name, endpoint in config.tools.peer.peers.items():
+                    try:
+                        outbox = peer_outbox(Path(config_path).parent, peer_name, endpoint)
+                    except (OSError, sqlite3.Error, RuntimeError, ValueError):
+                        logger.exception("Could not start worker for peer {}", peer_name)
+                        continue
+                    tasks.append(asyncio.create_task(
+                        run_peer_outbox(
+                            outbox, url=endpoint.url, token_file=Path(endpoint.token_file),
+                            admission=bus.admission, retry_seconds=5,
+                            notify=partial(notify_peer_results, outbox, trigger_store, peer_name),
+                        ),
+                        name=f"nanobot-peer-{peer_name}",
+                    ))
             if os.environ.get("NANOBOT_MEAL_PLAN_API") == "1":
                 from nanobot.gateway.meal_plan_api import serve
 

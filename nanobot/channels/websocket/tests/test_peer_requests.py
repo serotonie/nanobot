@@ -244,7 +244,7 @@ class PeerRequestTests(unittest.IsolatedAsyncioTestCase):
             workspace = Path(directory) / "workspace"
             workspace.mkdir()
             first = PeerEndpointConfig(
-                url="ws://first/", token_file="/run/secrets/peer", client_id="sender", chat_id="chat",
+                url="ws://first/", token_file=str(Path(directory) / "peer"), client_id="sender", chat_id="chat",
             )
             outbox = peer_outbox(workspace, "coach", first)
             outbox.enqueue("sender", "chat", "request")
@@ -257,7 +257,7 @@ class PeerRequestTests(unittest.IsolatedAsyncioTestCase):
             workspace = Path(directory) / "workspace"
             workspace.mkdir()
             endpoint = PeerEndpointConfig(
-                url="ws://first/", token_file="/run/secrets/peer", client_id="sender", chat_id="chat",
+                url="ws://first/", token_file=str(Path(directory) / "peer"), client_id="sender", chat_id="chat",
             )
             old = peer_outbox(workspace, "coach", endpoint)
             peer_outbox(workspace, "coach", endpoint.model_copy(update={"url": "ws://second/"}))
@@ -270,7 +270,7 @@ class PeerRequestTests(unittest.IsolatedAsyncioTestCase):
             workspace = root / "workspace"
             workspace.mkdir()
             endpoint = PeerEndpointConfig(
-                url="ws://first/", token_file="/run/secrets/peer", client_id="sender", chat_id="chat",
+                url="ws://first/", token_file=str(root / "peer"), client_id="sender", chat_id="chat",
             )
             store = LocalTriggerStore(workspace)
             from nanobot.channels.websocket.peer_requests import peer_trigger
@@ -335,7 +335,7 @@ class PeerRequestTests(unittest.IsolatedAsyncioTestCase):
             workspace = root / "workspace"
             workspace.mkdir()
             endpoint = PeerEndpointConfig(
-                url="ws://coach/", token_file="/run/secrets/peer", client_id="sender", chat_id="chat",
+                url="ws://coach/", token_file=str(root / "peer"), client_id="sender", chat_id="chat",
             )
             tool = PeerTool(PeerToolConfig(peers={"coach": endpoint}), root, LocalTriggerStore(workspace))
             context = RequestContext(
@@ -358,7 +358,7 @@ class PeerRequestTests(unittest.IsolatedAsyncioTestCase):
             workspace = root / "workspace"
             workspace.mkdir()
             endpoint = PeerEndpointConfig(
-                url="ws://coach/", token_file="/run/secrets/peer", client_id="sender", chat_id="chat",
+                url="ws://coach/", token_file=str(root / "peer"), client_id="sender", chat_id="chat",
             )
             tool = PeerTool(PeerToolConfig(peers={"coach": endpoint}), root, LocalTriggerStore(workspace))
             with request_context(RequestContext(

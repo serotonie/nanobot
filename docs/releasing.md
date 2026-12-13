@@ -20,7 +20,7 @@ Record the requested channel, exact source and candidate identity. Unchanged sou
 
 ### Shared preparation entry
 
-Run **Verify Release Candidate** at the chosen source ref with the existing `next_stable`, `channel` and optional `retain_installable` inputs. Both Stable release sizes use the same entry. The workflow generates `release-notes.md` from commit subjects and includes it in candidate reports and an explicitly retained installable handoff. Review necessary upgrade instructions and security wording before publication. These notes are local artifacts, not a GitHub Release, including a draft Release.
+Run **Verify Release Candidate** at the chosen source ref with the existing `next_stable`, `channel` and optional `retain_installable` inputs. Both Stable release sizes use the same entry. For Stable, a tracked `docs/releases/<version>.md` at the selected commit becomes the candidate's `release-notes.md`. Without one, and for Preview, notes are generated from commit subjects. Both the report and the retained installable handoff include the notes. Review upgrade instructions and security wording before publication. These artifacts are not a GitHub Release, including a draft Release.
 
 Stable notes start at the preceding final release on the selected source line, ignoring Preview tags. Preview notes can start at the preceding Preview's source. Neither uses an unrelated branch's newest tag. The planned source is the event SHA throughout the run; preparation does not follow a moving branch.
 
@@ -76,9 +76,9 @@ Before advertising protocol 1, run preparation, frozen-worker and actual-gateway
 
 ### Legacy history and proxy compatibility window
 
-Retain legacy model JSONL, WebUI JSONL / segments and per-feature proxy migration throughout **0.4.x**. Removing them before the next minor release would prevent older installations from migrating through a 0.4.x patch release.
+**0.5.0 is the last planned migration release.** Keep model JSONL, WebUI JSONL (including segments) and per-feature proxy migration working on first startup and across a restart. Do not require users to install 0.4.x first.
 
-**TODO(0.5.0):** Remove the legacy importers, proxy conversion, startup hooks and migration-specific tests; update upgrade fixtures and current documentation for SQLite history and `network.proxy` / `useProxy` only. Preserve SQLite schema upgrades and current-format behavior. The OpenAI API selector has its own compatibility window below.
+**TODO(0.5.1):** Remove the legacy importers, proxy conversion, startup hooks and migration-specific tests; update upgrade fixtures and current documentation for SQLite history and `network.proxy` / `useProxy` only. Preserve SQLite schema upgrades and current-format behavior. The OpenAI API selector has its own compatibility window below.
 
 ### OpenAI API selector compatibility window
 
@@ -171,6 +171,8 @@ Do not publish to PyPI with missing TUI artifacts or verification. Keep public d
 ## Installer identity checks
 
 Fresh base-package installs use the official installer's dedicated venv regardless of optional managers on PATH. `nanobot-install.json` is written before venv/download work so failed first installs retain their owner; it is not readiness proof. Existing venv/uv/pipx installations are not adopted or moved. The receipt records extras for update planning and opts `webui` into persistent background launch; unrecorded installs retain their lifecycle. Include this distinction and the instance-specific stop command in release notes.
+
+Applications that bundle a private Python environment must put a `nanobot-application` marker in its Python prefix (`sys.prefix`) before signing the bundle or activating the staged runtime. Do this even if the application created the environment with `uv tool install`, as on Windows. The application marker takes precedence over package-manager receipts. nanobot refuses package updates and the WebUI points to the application's updater or installer instead. The marker grants no permissions. Keep user data outside the application and verify replacement, restart, and preserved conversations against the exact candidate.
 
 Linux/Windows native CI builds a platform wheel and runs the public installer in a private home without Bun/Node/Git on PATH, then checks the managed receipt, installed WebUI, native TUI and gateway. Python/WebUI changes also require these jobs. CI retains small reports, not candidate binaries. Startup probes and offline installer fixtures do not replace packaged upgrade/recovery or public-download acceptance.
 

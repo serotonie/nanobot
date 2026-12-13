@@ -31,11 +31,15 @@ from nanobot.session.recovery import (
     append_recovery_interruption,
     discard_runtime_checkpoint,
     pending_followups,
+    public_recovery_failure_kind,
     recovery_state_from_metadata,
     request_origin_from_metadata,
     restore_pending_interruption,
     restore_runtime_checkpoint,
     runtime_checkpoint_is_well_formed,
+    sanitize_recovery_failure_detail,
+    sanitize_recovery_failure_model,
+    sanitize_recovery_failure_provider,
 )
 from nanobot.webui.metadata import WEBUI_TURN_METADATA_KEY
 from nanobot.webui.session_identity import (
@@ -160,6 +164,9 @@ class RecoveryCoordinator:
     async def turn_completed(
         self, session_key: str, *, failure_kind: str | None = None,
         failure_error_kind: str | None = None,
+        failure_provider: str | None = None,
+        failure_model: str | None = None,
+        failure_detail: str | None = None,
     ) -> None:
         """Offer explicit continuation of committed model failures or resolve recovery."""
         chat_id = webui_chat_id(session_key)
@@ -184,7 +191,13 @@ class RecoveryCoordinator:
                 reason="input_rejected" if input_rejected else "model_request_failed",
                 can_continue=not input_rejected and any(message.get("role") == "user" for message in session.messages),
             )
-            result["failure_error_kind"] = failure_error_kind or "unknown"
+            result["failure_error_kind"] = public_recovery_failure_kind(failure_error_kind) or "unknown"
+            if (provider := sanitize_recovery_failure_provider(failure_provider)) is not None:
+                result["failure_provider"] = provider
+            if (model := sanitize_recovery_failure_model(failure_model)) is not None:
+                result["failure_model"] = model
+            if (detail := sanitize_recovery_failure_detail(failure_detail)) is not None:
+                result["failure_detail"] = detail
             if reply_preserved:
                 result["reply_preserved"] = True
             await self.sessions.state.restore_interruption(session)
@@ -462,6 +475,9 @@ class RecoveryCoordinator:
                     attempts=cast(int, state.get("attempts", 0)),
                     can_continue=cast(bool | None, state.get("can_continue")),
                     failure_error_kind=cast(str | None, state.get("failure_error_kind")),
+                    failure_provider=cast(str | None, state.get("failure_provider")),
+                    failure_model=cast(str | None, state.get("failure_model")),
+                    failure_detail=cast(str | None, state.get("failure_detail")),
                     reply_preserved=cast(bool | None, state.get("reply_preserved")),
                 ),
             )

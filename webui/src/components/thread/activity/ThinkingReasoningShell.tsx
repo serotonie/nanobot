@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from "react";
-import { Activity } from "lucide-react";
+import { ACTIVITY_PATH, Activity } from "@/icons";
 
 import { cn } from "@/lib/utils";
 
@@ -51,8 +51,8 @@ export function ThinkingReasoningShell({
   );
   const headerContent = (
     <>
-      <Activity className={cn("h-3.5 w-3.5 shrink-0", active ? "activity-current" : "text-muted-foreground")} strokeWidth={1.5} aria-hidden>
-        {active ? <path className="activity-current-trace" pathLength={100} d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" /> : null}
+      <Activity className={cn("h-3.5 w-3.5 shrink-0", active ? "activity-current" : "text-muted-foreground")} aria-hidden>
+        {active ? <path className="activity-current-trace" pathLength={100} d={ACTIVITY_PATH} /> : null}
       </Activity>
       {!compactPreview && headerLabel}
     </>
@@ -66,7 +66,7 @@ export function ThinkingReasoningShell({
       data-block-context-expanded={contextual && expanded ? true : undefined}
     >
       {showHeader ? <div className={cn(
-        "min-h-7 items-center",
+        "-ms-1.5 min-h-7 items-center",
         compactPreview ? "grid grid-cols-1" : "flex gap-1.5",
       )}>
         {hasDetails ? (
@@ -122,7 +122,7 @@ export function ThinkingReasoningShell({
               <span
                 data-contextual-activity-guide
                 aria-hidden
-                className="pointer-events-none absolute inset-y-1 start-[13px] w-px rounded-full bg-border"
+                className="pointer-events-none absolute inset-y-1 start-[0.4375rem] w-px rounded-full bg-border"
               />
             ) : null}
             <div

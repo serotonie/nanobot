@@ -18,6 +18,7 @@ from nanobot.cron.types import CronJob, CronSchedule
 from nanobot.triggers.local_types import LocalTrigger
 from nanobot.webui.automation_chats import AutomationChat, automation_chats
 from nanobot.webui.automation_results import cron_run_response, trigger_run_response
+from nanobot.webui.http_utils import combined_list_header as _combined_list_header
 from nanobot.webui.http_utils import http_error as _http_error
 from nanobot.webui.http_utils import http_json_response as _http_json_response
 from nanobot.webui.http_utils import parse_query as _parse_query
@@ -25,6 +26,7 @@ from nanobot.webui.http_utils import query_first as _query_first
 from nanobot.webui.mutation import MutationResult
 from nanobot.webui.session_automations import (
     all_automations_payload,
+    session_automation_counts,
     session_automation_jobs,
     session_automations_payload,
 )
@@ -65,15 +67,25 @@ class WebUIAutomationRoutes:
     async def dispatch_read(
         self, request: WsRequest, path: str, authorize: Callable[[WsRequest], bool],
     ) -> Response | None:
-        if path not in {"/api/webui/automations", "/api/webui/automations/result", "/api/webui/automations/chats"}:
+        if path not in {
+            "/api/webui/automations", "/api/webui/automations/counts",
+            "/api/webui/automations/result", "/api/webui/automations/chats",
+        }:
             return None
         if not authorize(request):
             return _http_error(401, "Unauthorized")
+        if path == "/api/webui/automations/counts":
+            counts = session_automation_counts(self.cron_service, self.local_trigger_store)
+            return _http_json_response({"counts": counts})
         if path == "/api/webui/automations/result":
             return await self._handle_webui_automation_result(request)
         if path == "/api/webui/automations/chats":
             return await self._handle_webui_automation_chats(request)
-        return _http_json_response(self._automations_payload())
+        payload = await asyncio.to_thread(self._automations_payload)
+        return _http_json_response(
+            payload,
+            accept_encoding=_combined_list_header(request.headers, "Accept-Encoding"),
+        )
 
     def session_payload(self, key: str) -> dict[str, Any]:
         return session_automations_payload(
@@ -224,11 +236,8 @@ class WebUIAutomationRoutes:
         if action in {"enable", "run"} and not is_bound_cron_job(job):
             return MutationResult.failure(409, "automation has no linked chat")
 
-        if action == "enable":
-            if self.cron_service.enable_job(job_id, enabled=True) is None:
-                return MutationResult.failure(404, "automation not found")
-        elif action == "disable":
-            if self.cron_service.enable_job(job_id, enabled=False) is None:
+        if action in {"enable", "disable"}:
+            if self.cron_service.enable_job(job_id, enabled=action == "enable") is None:
                 return MutationResult.failure(404, "automation not found")
         elif action == "delete":
             result = self.cron_service.remove_job(job_id)
@@ -293,11 +302,8 @@ class WebUIAutomationRoutes:
     ) -> MutationResult:
         if self.local_trigger_store is None:
             return MutationResult.failure(503, "trigger service unavailable")
-        if action == "enable":
-            if self.local_trigger_store.enable(trigger.id, enabled=True) is None:
-                return MutationResult.failure(404, "automation not found")
-        elif action == "disable":
-            if self.local_trigger_store.enable(trigger.id, enabled=False) is None:
+        if action in {"enable", "disable"}:
+            if self.local_trigger_store.enable(trigger.id, enabled=action == "enable") is None:
                 return MutationResult.failure(404, "automation not found")
         elif action == "delete":
             if not self.local_trigger_store.delete(trigger.id):
@@ -337,28 +343,29 @@ def _automation_values(payload: dict[str, Any]) -> dict[str, Any] | None:
     return cast(dict[str, Any], values) if isinstance(values, dict) else None
 
 
+def _text_updates(values: dict[str, Any], *fields: str) -> dict[str, Any] | str:
+    update: dict[str, Any] = {}
+    for field in fields:
+        if field not in values:
+            continue
+        raw = values[field]
+        if not isinstance(raw, str):
+            return f"{field} must be a string"
+        text = raw.strip()
+        if not text:
+            return f"{field} cannot be empty"
+        update[field] = text
+    return update
+
+
 def _parse_automation_update(
     values: dict[str, Any],
     *,
     current_job: CronJob | None = None,
 ) -> dict[str, Any] | str:
-    update: dict[str, Any] = {}
-    if "name" in values:
-        raw_name = values.get("name")
-        if not isinstance(raw_name, str):
-            return "name must be a string"
-        name = raw_name.strip()
-        if not name:
-            return "name cannot be empty"
-        update["name"] = name
-    if "message" in values:
-        raw_message = values.get("message")
-        if not isinstance(raw_message, str):
-            return "message must be a string"
-        message = raw_message.strip()
-        if not message:
-            return "message cannot be empty"
-        update["message"] = message
+    update = _text_updates(values, "name", "message")
+    if isinstance(update, str):
+        return update
     if "allow_silent_completion" in values:
         value = values["allow_silent_completion"]
         if not isinstance(value, bool):
@@ -382,22 +389,15 @@ def _parse_automation_update(
 
 
 def _parse_local_trigger_update(values: dict[str, Any]) -> dict[str, Any] | str:
-    update: dict[str, Any] = {}
-    if "name" in values:
-        raw_name = values.get("name")
-        if not isinstance(raw_name, str):
-            return "name must be a string"
-        name = raw_name.strip()
-        if not name:
-            return "name cannot be empty"
-        update["name"] = name
+    update = _text_updates(values, "name")
+    if isinstance(update, str):
+        return update
     if "allow_silent_completion" in values:
         value = values["allow_silent_completion"]
         if not isinstance(value, bool):
             return "allow_silent_completion must be a boolean"
         update["allow_silent_completion"] = value
-    forbidden = [key for key in ("message", "schedule") if key in values]
-    if forbidden:
+    if "message" in values or "schedule" in values:
         return "local trigger updates only support name and allow_silent_completion"
     return update
 

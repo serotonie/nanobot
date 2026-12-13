@@ -21,7 +21,7 @@ from nanobot.utils.prompt_templates import render_template
 
 
 class BoundCronAgent(Protocol):
-    async def submit_cron_turn(self, msg: InboundMessage) -> OutboundMessage | None:
+    async def submit_automation_turn(self, msg: InboundMessage) -> OutboundMessage | None:
         ...
 
 
@@ -120,7 +120,7 @@ async def run_bound_cron_job(
     )
 
     try:
-        resp = await agent.submit_cron_turn(
+        resp = await agent.submit_automation_turn(
             InboundMessage(
                 channel=channel,
                 sender_id="cron",
@@ -145,6 +145,8 @@ async def run_bound_cron_job(
                 "error": error_text,
             },
         )
+        if isinstance(exc, AutomationTurnError):
+            return CronRunResult(run_id=run_id, response="", error=error_text)
         raise
     response = resp.content if resp else ""
     cron.write_run_record(

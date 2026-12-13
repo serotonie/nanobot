@@ -12,7 +12,7 @@ from nanobot.agent.tools.peer import PeerTool
 from nanobot.agent.tools.peer_config import PeerEndpointConfig, PeerToolConfig
 from nanobot.bus.events import INBOUND_META_TRUSTED_WEBUI
 from nanobot.channels.websocket.peer_outbox import run_peer_outbox
-from nanobot.channels.websocket.peer_requests import notify_peer_results, peer_outbox
+from nanobot.channels.websocket.peer_requests import notify_peer_results, peer_outbox, peer_trigger
 from nanobot.runtime_admission import RuntimeAdmission
 from nanobot.triggers.local_runner import _deliver_delivery
 from nanobot.triggers.local_store import LocalTriggerStore
@@ -20,7 +20,8 @@ from nanobot.triggers.local_store import LocalTriggerStore
 
 class PeerRequestTests(unittest.IsolatedAsyncioTestCase):
     async def test_real_agent_resumes_original_conversation(self):
-        from nanobot.agent.loop import AgentLoop
+        from agent.session_helpers import make_agent_loop
+
         from nanobot.agent.tools.registry import ToolRegistry
         from nanobot.bus.events import InboundMessage
         from nanobot.bus.queue import MessageBus
@@ -70,7 +71,7 @@ class PeerRequestTests(unittest.IsolatedAsyncioTestCase):
                     LLMResponse(content="Coach travaille."),
                     LLMResponse(content="Voici la réponse du coach."),
                 ])
-                agent = AgentLoop(
+                agent = make_agent_loop(
                     bus=bus, provider=provider, workspace=workspace, model="test-model",
                     session_manager=sessions, tool_registry=registry,
                 )
@@ -81,7 +82,7 @@ class PeerRequestTests(unittest.IsolatedAsyncioTestCase):
                     retry_seconds=0.05, notify=lambda: notify_peer_results(outbox, store, "coach"),
                 ))
                 trigger_task = asyncio.create_task(run_local_trigger_queue(
-                    store=store, submit_turn=agent.submit_local_trigger_turn,
+                    store=store, submit_turn=agent.submit_automation_turn,
                     is_channel_enabled=lambda channel: channel == "signal",
                     poll_interval_s=0.05, admission=bus.admission,
                 ))
@@ -351,6 +352,21 @@ class PeerRequestTests(unittest.IsolatedAsyncioTestCase):
             )):
                 accepted = json.loads(await tool.execute(action="send", peer="coach", message="Question"))
             self.assertEqual(accepted["status"], "accepted")
+            store = LocalTriggerStore(workspace)
+            trigger_id = peer_trigger(
+                store, name="coach", channel="websocket", chat_id="chat",
+                session_key="websocket:chat", session_generation="generation",
+                metadata={INBOUND_META_TRUSTED_WEBUI: True},
+            )
+            self.assertEqual(len(store.list_for_session("websocket:chat")), 1)
+            delivery = store.enqueue(trigger_id, "Peer response")
+            submit = AsyncMock(return_value=MagicMock(metadata={"_stop_reason": "completed"}, content="done"))
+            await _deliver_delivery(store, delivery, submit_turn=submit, is_channel_enabled=lambda _: True)
+            message = submit.await_args.args[0]
+            self.assertEqual(message.session_generation, "generation")
+            self.assertTrue(message.require_existing_session)
+            self.assertTrue(message.metadata[INBOUND_META_TRUSTED_WEBUI])
+            self.assertTrue(message.metadata["_local_trigger_durable_delivery"])
 
     async def test_ephemeral_conversation_cannot_send(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -23,7 +23,8 @@ from nanobot.runtime_admission import RuntimeAdmission
 
 class PeerOutboxTests(unittest.IsolatedAsyncioTestCase):
     async def test_real_bound_cron_result_is_forwarded(self):
-        from nanobot.agent.loop import AgentLoop
+        from agent.session_helpers import make_agent_loop
+
         from nanobot.bus.queue import MessageBus
         from nanobot.cron.bound_runner import run_bound_cron_job
         from nanobot.cron.service import CronService
@@ -35,7 +36,11 @@ class PeerOutboxTests(unittest.IsolatedAsyncioTestCase):
             root = Path(directory)
             bus = MessageBus()
             outbox = PeerOutbox(root / "peer.sqlite3")
-            bus.outbound_recorder = PeerAutomationForwarder(outbox, "source", "coach", "destination").cron
+            forwarder = PeerAutomationForwarder(outbox, "source", "coach", "destination")
+            def prepare(msg):
+                forwarder.cron(msg)
+                return msg
+            bus.prepare_outbound = prepare
             sessions = SessionManager(root)
             cron = CronService(root / "cron" / "jobs.json")
             job = cron.add_job(
@@ -48,8 +53,8 @@ class PeerOutboxTests(unittest.IsolatedAsyncioTestCase):
             provider.can_resume_conversation_state.return_value = False
             provider.estimate_prompt_tokens.return_value = (100, "test")
             provider.chat_stream_with_retry = AsyncMock(return_value=LLMResponse(content="Important reminder"))
-            agent = AgentLoop(bus=bus, provider=provider, workspace=root, model="test-model",
-                              session_manager=sessions, cron_service=cron)
+            agent = make_agent_loop(bus=bus, provider=provider, workspace=root, model="test-model",
+                                    session_manager=sessions, cron_service=cron)
             try:
                 await asyncio.wait_for(run_bound_cron_job(job, agent=agent, cron=cron), timeout=20)
                 self.assertEqual(outbox.next_pending()["content"], "Important reminder")

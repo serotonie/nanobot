@@ -22,8 +22,9 @@ from websockets.exceptions import WebSocketException
 from nanobot.bus.events import OutboundMessage
 from nanobot.bus.outbound_events import StreamedResponseEvent
 from nanobot.channels.websocket.peer import ask_peer
-from nanobot.cron.session_turns import cron_trigger
+from nanobot.cron.session_turns import CRON_AUTOMATION_SPEC
 from nanobot.runtime_admission import RuntimeAdmission
+from nanobot.session.automation_spec import automation_trigger
 from nanobot.webui.session_identity import is_valid_webui_chat_id, webui_session_key
 
 _ID = re.compile(r"[a-zA-Z0-9._:-]{1,128}")
@@ -263,7 +264,7 @@ class PeerAutomationForwarder:
         self.chat_id = chat_id
 
     def cron(self, msg: OutboundMessage) -> None:
-        trigger = cron_trigger(msg.metadata)
+        trigger = automation_trigger(msg.metadata, CRON_AUTOMATION_SPEC)
         if (
             msg.channel != "websocket" or msg.chat_id != self.source_chat
             or msg.delivery is None or msg.delivery.session_key != webui_session_key(self.source_chat)

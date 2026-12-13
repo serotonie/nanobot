@@ -5,7 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from nanobot.agent.loop import AgentLoop
+from agent.session_helpers import make_agent_loop
+
 from nanobot.bus.delivery import DELIVERY_RUN_META, DeliveryRequest
 from nanobot.bus.events import InboundMessage, OutboundMessage
 from nanobot.bus.queue import MessageBus
@@ -15,6 +16,14 @@ from nanobot.session.history_visibility import is_hidden_history_message
 from nanobot.triggers.local_runner import _run_delivery
 from nanobot.triggers.local_session_turns import LOCAL_TRIGGER_DURABLE_DELIVERY
 from nanobot.triggers.local_store import LocalTriggerStore
+
+
+def _record_outbound(bus: MessageBus, outbox: DeliveryOutbox) -> None:
+    def prepare(message: OutboundMessage) -> OutboundMessage:
+        outbox.record(message)
+        return message
+
+    bus.prepare_outbound = prepare
 
 
 class TriggerDurableDeliveryTests(unittest.IsolatedAsyncioTestCase):
@@ -31,7 +40,7 @@ class TriggerDurableDeliveryTests(unittest.IsolatedAsyncioTestCase):
             delivery = store.claim_deliveries()[0]
             outbox = DeliveryOutbox(root / "delivery" / "outbox.sqlite3")
             bus = MessageBus()
-            bus.outbound_recorder = outbox.record
+            _record_outbound(bus, outbox)
             provider = MagicMock(aclose=AsyncMock())
             provider.get_default_model.return_value = "test-model"
             provider.generation = GenerationSettings(max_tokens=100)
@@ -50,18 +59,20 @@ class TriggerDurableDeliveryTests(unittest.IsolatedAsyncioTestCase):
                 return LLMResponse(content=content)
 
             provider.chat_stream_with_retry = AsyncMock(side_effect=chat)
-            agent = AgentLoop(bus=bus, provider=provider, workspace=root, model="test-model")
+            agent = make_agent_loop(bus=bus, provider=provider, workspace=root, model="test-model")
             agent.tools.get_definitions = MagicMock(return_value=[])
             if tool_progress:
                 agent.tools.execute = AsyncMock(return_value="ok")
             worker = asyncio.create_task(agent.run())
             try:
                 await asyncio.wait_for(_run_delivery(
-                    store, delivery, submit_turn=agent.submit_local_trigger_turn,
+                    store, delivery, submit_turn=agent.submit_automation_turn,
                     is_channel_enabled=lambda _: True,
                 ), timeout=15)
                 run = json.loads((store.runs_dir / f"{queued.id}.json").read_text())
-                messages = list(agent.sessions.get_or_create("signal:private").messages)
+                session = await agent.sessions.state.read("signal:private")
+                assert session is not None
+                messages = list(session.messages)
                 outbound = []
                 while bus.outbound_size:
                     outbound.append(await bus.consume_outbound())
@@ -129,11 +140,11 @@ class TriggerDurableDeliveryTests(unittest.IsolatedAsyncioTestCase):
                 return LLMResponse(content="Answer to the user")
 
             provider.chat_stream_with_retry = AsyncMock(side_effect=chat)
-            agent = AgentLoop(bus=bus, provider=provider, workspace=root, model="test-model")
+            agent = make_agent_loop(bus=bus, provider=provider, workspace=root, model="test-model")
             agent.tools.get_definitions = MagicMock(return_value=[])
             worker = asyncio.create_task(agent.run())
             trigger_task = asyncio.create_task(_run_delivery(
-                store, delivery, submit_turn=agent.submit_local_trigger_turn,
+                store, delivery, submit_turn=agent.submit_automation_turn,
                 is_channel_enabled=lambda _: True,
             ))
             try:
@@ -188,19 +199,19 @@ class TriggerDurableDeliveryTests(unittest.IsolatedAsyncioTestCase):
             delivery = store.claim_deliveries()[0]
             outbox = DeliveryOutbox(root / "delivery" / "outbox.sqlite3")
             bus = MessageBus()
-            bus.outbound_recorder = outbox.record
+            _record_outbound(bus, outbox)
             provider = MagicMock(aclose=AsyncMock())
             provider.get_default_model.return_value = "test-model"
             provider.generation = GenerationSettings(max_tokens=100)
             provider.can_resume_conversation_state.return_value = False
             provider.estimate_prompt_tokens.return_value = (100, "test")
             provider.chat_stream_with_retry = AsyncMock(return_value=LLMResponse(content="Nestor response"))
-            agent = AgentLoop(bus=bus, provider=provider, workspace=root, model="test-model")
+            agent = make_agent_loop(bus=bus, provider=provider, workspace=root, model="test-model")
             agent.tools.get_definitions = MagicMock(return_value=[])
             worker = asyncio.create_task(agent.run())
             try:
                 await asyncio.wait_for(_run_delivery(
-                    store, delivery, submit_turn=agent.submit_local_trigger_turn,
+                    store, delivery, submit_turn=agent.submit_automation_turn,
                     is_channel_enabled=lambda _: True,
                 ), timeout=15)
                 run = json.loads((store.runs_dir / f"{queued.id}.json").read_text())
@@ -228,7 +239,7 @@ class TriggerDurableDeliveryTests(unittest.IsolatedAsyncioTestCase):
             delivery = store.claim_deliveries()[0]
             outbox = DeliveryOutbox(root / "delivery" / "outbox.sqlite3")
             bus = MessageBus()
-            bus.outbound_recorder = outbox.record
+            _record_outbound(bus, outbox)
 
             async def submit(incoming):
                 self.assertEqual(incoming.metadata[DELIVERY_RUN_META], queued.id)

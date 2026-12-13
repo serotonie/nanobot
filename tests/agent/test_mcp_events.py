@@ -173,6 +173,8 @@ class EventQueueTests(unittest.IsolatedAsyncioTestCase):
     async def test_subscription_ack_is_not_exposed_to_agent(self):
         session = SimpleNamespace(
             initialize=AsyncMock(return_value=SimpleNamespace(
+                serverInfo=SimpleNamespace(name="example", version="1.0"),
+                instructions=None,
                 capabilities=SimpleNamespace(tools=object()),
             )),
             list_tools=AsyncMock(return_value=SimpleNamespace(

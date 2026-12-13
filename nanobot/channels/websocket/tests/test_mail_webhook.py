@@ -8,8 +8,8 @@ from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 from aiohttp import ClientSession
+from agent.session_helpers import make_agent_loop
 
-from nanobot.agent.loop import AgentLoop
 from nanobot.bus.queue import MessageBus
 from nanobot.channels.outbox import DeliveryOutbox
 from nanobot.channels.websocket.mail_webhook import (
@@ -129,19 +129,22 @@ class MailWebhookTests(unittest.IsolatedAsyncioTestCase):
         delivery = self.store.claim_deliveries()[0]
         bus = MessageBus()
         outbox = DeliveryOutbox(self.root / "delivery" / "outbox.sqlite3")
-        bus.outbound_recorder = outbox.record
+        def prepare(msg):
+            outbox.record(msg)
+            return msg
+        bus.prepare_outbound = prepare
         provider = Mock(aclose=AsyncMock())
         provider.get_default_model.return_value = "test-model"
         provider.generation = GenerationSettings(max_tokens=100)
         provider.can_resume_conversation_state.return_value = False
         provider.estimate_prompt_tokens.return_value = (100, "test")
         provider.chat_stream_with_retry = AsyncMock(return_value=LLMResponse(content="NO_REPLY"))
-        agent = AgentLoop(bus=bus, provider=provider, workspace=self.root, model="test-model")
+        agent = make_agent_loop(bus=bus, provider=provider, workspace=self.root, model="test-model")
         agent.tools.get_definitions = Mock(return_value=[])
         worker = asyncio.create_task(agent.run())
         try:
             await asyncio.wait_for(_run_delivery(
-                self.store, delivery, submit_turn=agent.submit_local_trigger_turn,
+                self.store, delivery, submit_turn=agent.submit_automation_turn,
                 is_channel_enabled=lambda _: True,
             ), timeout=15)
             record = json.loads((self.store.runs_dir / f"{delivery.id}.json").read_text())

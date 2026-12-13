@@ -33,7 +33,8 @@ class PeerTests(unittest.IsolatedAsyncioTestCase):
             })
 
     async def test_real_gateway_turn(self):
-        from nanobot.agent.loop import AgentLoop
+        from agent.session_helpers import make_agent_loop
+
         from nanobot.agent.turn_delivery import TurnDeliveryFactory
         from nanobot.bus.outbound_events import TurnEndEvent
         from nanobot.bus.queue import MessageBus
@@ -49,7 +50,10 @@ class PeerTests(unittest.IsolatedAsyncioTestCase):
             root = Path(directory)
             bus = MessageBus()
             deliveries = DeliveryOutbox(root / "delivery" / "outbox.sqlite3")
-            bus.outbound_recorder = deliveries.record
+            def prepare(msg):
+                deliveries.record(msg)
+                return msg
+            bus.prepare_outbound = prepare
             sessions = SessionManager(root)
             config = {
                 "enabled": True, "allowFrom": ["coach", "other"], "host": "127.0.0.1",
@@ -72,7 +76,7 @@ class PeerTests(unittest.IsolatedAsyncioTestCase):
             provider.estimate_prompt_tokens.return_value = (100, "test")
             provider.chat_stream_with_retry = AsyncMock(return_value=LLMResponse(content="Hello coach"))
             policy = WebuiTurnRoutePolicy(sessions)
-            agent = AgentLoop(
+            agent = make_agent_loop(
                 bus=bus, provider=provider, workspace=root, model="test-model",
                 session_manager=sessions,
                 turn_delivery_factory=TurnDeliveryFactory(
@@ -80,9 +84,7 @@ class PeerTests(unittest.IsolatedAsyncioTestCase):
                 ),
             )
             agent.tools.get_definitions = MagicMock(return_value=[])
-            coordinator = WebuiTurnCoordinator(
-                bus=bus, sessions=sessions, schedule_background=agent.schedule_background,
-            )
+            coordinator = WebuiTurnCoordinator(bus=bus, sessions=sessions)
             unsubscribe = coordinator.subscribe()
             server = asyncio.create_task(channel.start())
             worker = asyncio.create_task(agent.run())

@@ -490,9 +490,15 @@ function ToolsPanel({
       <SkeletonStatus label={tx("settings.mcp.loadingTools", "Loading tools…")} className="flex flex-col gap-3">
         <div className="flex shrink-0 items-start gap-3 rounded-floating border border-foreground/[0.08] bg-background/85 px-3.5 py-3 dark:border-white/[0.09] dark:bg-card/55">
           <div className="mt-1 h-4 w-4 shrink-0 rounded bg-muted-foreground/20" />
-          <div className="min-w-0 flex-1 space-y-2">
-            <div className="h-3.5 w-36 rounded bg-muted-foreground/20" />
-            <div className="h-3 w-64 max-w-full rounded bg-muted-foreground/20" />
+          <div className="min-w-0">
+            <div className="relative text-[13px] font-semibold">
+              <span className="invisible">{tx("settings.mcp.lazyLoad", "Load tools on demand")}</span>
+              <div className="absolute inset-y-1 left-0 w-36 max-w-full rounded bg-muted-foreground/20" />
+            </div>
+            <div className="relative text-[12.5px] leading-5">
+              <span className="invisible">{tx("settings.mcp.lazyLoadHint", "Keep tool definitions out of the prompt until the agent searches for them. Tick “Always loaded” on a tool to opt it out.")}</span>
+              <div className="absolute inset-y-1 left-0 w-64 max-w-full rounded bg-muted-foreground/20" />
+            </div>
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">

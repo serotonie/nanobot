@@ -63,6 +63,7 @@ import type {
 import { fetchWithTimeout, RequestTimeoutError } from "./http";
 import { isSubagentTask } from "./subagent-tasks";
 
+const API_READ_TIMEOUT_MS = 20_000;
 const API_MUTATION_TIMEOUT_MS = 20_000;
 const PACKAGE_MUTATION_TIMEOUT_MS = 150_000;
 const SLASH_COMMAND_LIFECYCLES = new Set<SlashCommandLifecycle>([

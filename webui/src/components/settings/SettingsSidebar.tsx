@@ -13,12 +13,12 @@ import {
   RestartIcon,
   StopIcon,
   SystemIcon,
+  Activity,
   type IconComponent,
 } from "@/icons";
 import { useContext, useRef, useState } from "react";
 import { LoadingRing } from "@/components/ui/loading-ring";
 import { HostNavigationContext, HostSwitcher } from "@/components/remote/HostSwitcher";
-import { Activity } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import {

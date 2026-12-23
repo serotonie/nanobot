@@ -455,7 +455,7 @@
         "latency": "Average latency (s)",
         "errorRate": "Failed or cancelled (%)",
         "tokens": "Tokens (reported or estimated)",
-        "summary": "{{calls}} calls · {{failures}} failed · {{tokens}} tokens · {{seconds}} s average",
+        "summary": "{{calls}} calls, {{failures}} failed, {{tokens}} tokens, {{seconds}} s average",
         "estimatedTokens": "{{value}} tokens estimated",
         "missingUsage": "Usage unavailable for {{value}} calls",
         "truncated": "Showing the 100 most active provider/model groups.",

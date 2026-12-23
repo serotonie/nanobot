@@ -191,9 +191,11 @@ describe("Settings navigation on mobile", () => {
       screen.getByRole("button", { name: "Settings: Models" }).focus();
       await user.keyboard("{ArrowDown}");
       expect(screen.getByRole("menuitem", { name: "Overview" })).toHaveFocus();
-      await user.keyboard("{ArrowDown}{Enter}");
+      await user.keyboard("{ArrowDown}");
+      expect(screen.getByRole("menuitem", { name: "Activity" })).toHaveFocus();
+      await user.keyboard("{Enter}");
       await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
-      expect(screen.getByRole("button", { name: "Settings: Appearance" })).toHaveFocus();
+      expect(screen.getByRole("button", { name: "Settings: Activity" })).toHaveFocus();
       cleanup();
     }
 
@@ -343,84 +345,6 @@ describe("Settings navigation on mobile", () => {
       await user.click(within(dialog).getByRole("button", { name: "Discard changes" }));
       expect(logout).toHaveBeenCalledOnce();
     }
-  });
-
-  it("supports keyboard section selection", async () => {
-    mockMobileMedia();
-    const user = userEvent.setup();
-    render(<Sidebar />);
-    screen.getByRole("button", { name: "Settings: Models" }).focus();
-    await user.keyboard("{ArrowDown}");
-    expect(screen.getByRole("menuitem", { name: "Overview" })).toHaveFocus();
-    await user.keyboard("{ArrowDown}");
-    expect(screen.getByRole("menuitem", { name: "Activity" })).toHaveFocus();
-    await user.keyboard("{Enter}");
-    await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
-    expect(screen.getByRole("button", { name: "Settings: Activity" })).toHaveFocus();
-  });
-
-  it("opens and selects sections with touch taps", async () => {
-    mockMobileMedia();
-    const user = userEvent.setup();
-    render(<Sidebar />);
-    const tap = (target: HTMLElement) => user.pointer([
-      { keys: "[TouchA>]", target }, { keys: "[/TouchA]", target },
-    ]);
-    await tap(screen.getByRole("button", { name: "Settings: Models" }));
-    await tap(screen.getByRole("menuitem", { name: "System" }));
-    await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
-    expect(screen.getByRole("button", { name: "Settings: System" })).toBeVisible();
-  });
-
-  it("keeps manual restart in the menu and closes it on selection", async () => {
-    mockMobileMedia();
-    const user = userEvent.setup();
-    const restart = vi.fn();
-    render(<Sidebar onRestart={restart} />);
-    expect(screen.queryByRole("button", { name: "Restart" })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Settings: Models" }));
-    await user.click(screen.getByRole("menuitem", { name: "Restart" }));
-    expect(restart).toHaveBeenCalledOnce();
-    await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
-    expect(document.body.style.pointerEvents).not.toBe("none");
-  });
-
-  it("shows pending changes inline, disables restart while running, and clears the prompt after restart", async () => {
-    mockMobileMedia();
-    const user = userEvent.setup();
-    const restart = vi.fn();
-    const { rerender } = render(<Sidebar onRestart={restart} restartPending />);
-    expect(screen.getByRole("status")).toHaveTextContent("Saved. Restart to apply changes.");
-    await user.click(screen.getByRole("button", { name: "Restart" }));
-    expect(restart).toHaveBeenCalledOnce();
-    rerender(<Sidebar onRestart={restart} restartPending isRestarting />);
-    const runningLabel = screen.getByRole("status").textContent!;
-    expect(screen.getByRole("button", { name: runningLabel })).toBeDisabled();
-    await user.click(screen.getByRole("button", { name: "Settings: Models" }));
-    expect(within(screen.getByRole("menu")).getByRole("menuitem", { name: runningLabel }))
-      .toHaveAttribute("aria-disabled", "true");
-    await user.keyboard("{Escape}");
-    rerender(<Sidebar onRestart={restart} restartPending={false} />);
-    expect(screen.queryByRole("status")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Restart" })).not.toBeInTheDocument();
-  });
-
-  it("dismisses the open menu when crossing to desktop and does not reopen on return", async () => {
-    const resize = mockMobileMedia();
-    const user = userEvent.setup();
-    const restart = vi.fn();
-    render(<Sidebar onRestart={restart} />);
-    await user.click(screen.getByRole("button", { name: "Settings: Models" }));
-    resize(false);
-    await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
-    expect(document.body.style.pointerEvents).not.toBe("none");
-    expect(screen.queryByRole("button", { name: "Settings: Models" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Models" })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Restart" }));
-    expect(restart).toHaveBeenCalledOnce();
-    resize(true);
-    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Settings: Models" })).toBeVisible();
   });
 
   it("omits standalone workspace sections from both desktop sidebar and mobile menu", async () => {

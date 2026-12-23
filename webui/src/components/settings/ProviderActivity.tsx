@@ -181,7 +181,7 @@ function CallRow({ call, label, date, number, active = false }: {
   const failed = call.finish_reason === "error" || call.finish_reason === "cancelled";
   return <article className="rounded-control border border-border bg-background p-3 text-sm">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <span className="min-w-0 break-all font-medium">{label ?? call.provider} · {call.model}</span>
+      <span className="min-w-0 break-all font-medium">{label ?? call.provider} / {call.model}</span>
       <span className={cn(active ? "text-primary" : failed ? "text-destructive" : "text-muted-foreground")}>
         {active ? t("settings.activity.inProgress", { defaultValue: "In progress" })
           : failed ? t("settings.activity.failed", { defaultValue: "Failed or cancelled" })

@@ -1195,48 +1195,6 @@ def custom_mcp_action(
     config_path: Path | None = None,
 ) -> dict[str, Any]:
     config = load_config(config_path) if config_path is not None else load_config()
-    if action == "custom":
-        name, cfg = _custom_server_from_query(query)
-        previous = config.tools.mcp_servers.get(name)
-        if previous is not None and cfg.auth == previous.auth == "oauth" and cfg.url == previous.url:
-            cfg.oauth_client_id = previous.oauth_client_id
-            cfg.oauth_home_assistant_url = previous.oauth_home_assistant_url
-        _validate_proxy(cfg, config.network)
-        delete_credentials = _oauth_credentials_replaced(previous, cfg)
-        config.tools.mcp_servers[name] = cfg
-        save_config(config, config_path)
-        if delete_credentials:
-            delete_mcp_oauth_credentials(name)
-        payload = mcp_presets_payload(
-            last_action=_server_action_message(action, name),
-            config_path=config_path,
-        )
-        payload["requires_restart"] = True
-        return payload
-
-    if action in {"import", "import-cursor"}:
-        servers = _import_mcp_servers(parameter_value(query, "config"))
-        for cfg in servers.values():
-            _validate_proxy(cfg, config.network)
-        delete_credentials = [
-            name
-            for name, cfg in servers.items()
-            if _oauth_credentials_replaced(config.tools.mcp_servers.get(name), cfg)
-        ]
-        config.tools.mcp_servers.update(servers)
-        save_config(config, config_path)
-        for name in delete_credentials:
-            delete_mcp_oauth_credentials(name)
-        payload = mcp_presets_payload(
-            last_action={
-                "ok": True,
-                "message": f"Imported {len(servers)} MCP server(s).",
-            },
-            config_path=config_path,
-        )
-        payload["requires_restart"] = True
-        return payload
-
     if action == "tools":
         name = _validated_server_name((_query_first(query, "name") or "").strip())
         cfg = config.tools.mcp_servers.get(name)
@@ -1257,6 +1215,10 @@ def custom_mcp_action(
 
     if action == "custom":
         name, cfg = _custom_server_from_query(query)
+        previous = config.tools.mcp_servers.get(name)
+        if previous is not None and cfg.auth == previous.auth == "oauth" and cfg.url == previous.url:
+            cfg.oauth_client_id = previous.oauth_client_id
+            cfg.oauth_home_assistant_url = previous.oauth_home_assistant_url
         servers = {name: cfg}
         last_action = _server_action_message(action, name)
     elif action in {"import", "import-cursor"}:

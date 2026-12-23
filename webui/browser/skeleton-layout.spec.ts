@@ -77,15 +77,15 @@ for (const width of [390, 1440]) {
 
         await page.goto(fixture("tools"));
         const loadedTools = page.getByRole("tabpanel");
-        await expect(loadedTools.getByRole("checkbox")).toHaveCount(6);
+        await expect(loadedTools.getByRole("checkbox")).toHaveCount(7);
         await settle(page);
-        const toolRow = await box(loadedTools.locator("label:has(input[type=checkbox])").first());
+        const toolRow = await box(loadedTools.locator(".min-h-11").first());
         const toolSearch = await box(loadedTools.locator("input:not([type=checkbox])"));
         await page.goto(fixture("tools", true));
         await expect(status(page)).toBeVisible();
         await settle(page);
         sameBox(await box(status(page).locator(".min-h-11").first()), toolRow);
-        sameBox(await box(status(page).locator("[aria-hidden] > .flex > :first-child")), toolSearch);
+        sameBox(await box(status(page).locator("[aria-hidden] > .flex:nth-child(2) > :first-child")), toolSearch);
         await noOverflow(page);
 
         // The toolbars above size to translated controls. The rows and files below use

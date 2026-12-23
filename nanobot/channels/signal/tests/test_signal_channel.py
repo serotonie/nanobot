@@ -14,7 +14,7 @@ from nanobot.agent.tools.context import RequestContext, request_context
 from nanobot.agent.tools.message import MessageTool
 from nanobot.bus.delivery import DELIVERY_RUN_META, DeliveryRequest
 from nanobot.bus.events import InboundMessage, OutboundMessage
-from nanobot.bus.outbound_events import ProgressEvent
+from nanobot.bus.outbound_events import ProgressEvent, TurnFailureNotice
 from nanobot.bus.queue import MessageBus
 from nanobot.channels.outbox import DeliveryOutbox
 from nanobot.channels.signal.runtime import (
@@ -1348,13 +1348,19 @@ async def test_feedback_evaluated_in_independent_turn(
             assert "finish with empty content" not in str(requests[0])
             assert any(row.get("content") == "normal answer" for row in requests[-1])
         replies = []
+        notices = []
         while not ch.bus.outbound.empty():
             outbound = ch.bus.outbound.get_nowait()
             if outbound.event is None:
                 replies.append(outbound)
                 await ch.send(outbound)
-        expected = (["normal answer"] if active else []) + ([response] if response else [])
+            elif isinstance(outbound.event, TurnFailureNotice):
+                notices.append(outbound.event)
+        failed = finish_reason == "error"
+        expected = (["normal answer"] if active else []) + ([response] if response and not failed else [])
         assert [reply.content for reply in replies] == expected
+        assert [notice.failure_kind for notice in notices] == (["model"] if failed else [])
+        assert response not in str(ch._http.posts) or not failed
         assert [post["json"]["method"] for post in ch._http.posts] == ["send"] * len(expected)
         saved = await loop.sessions.state.read(f"signal:{chat_id}")
         assert len([message for message in saved.messages if message["role"] == "user"]) == 1 + int(active)
@@ -1795,7 +1801,7 @@ async def test_dm_receive_ignored_envelopes_metadata_and_error_cleanup() -> None
 
     ch, handled = _make_channel_with_capture(dm_enabled=True, dm_policy="open")
     for ignored in (
-        _dm_envelope(reaction={"emoji": "👍", "targetTimestamp": 999}),
+        _dm_envelope(message="", reaction={"emoji": "👍", "targetSentTimestamp": True}),
         _dm_envelope(message=""),
         {"envelope": {"sourceNumber": "+19995550001", "receiptMessage": {"when": 1234}}},
         {"envelope": {"sourceNumber": "+19995550001", "typingMessage": {"action": "STARTED"}}},
@@ -1972,7 +1978,7 @@ async def test_lifecycle_start_stop_and_sse_receive_loop() -> None:
 
 
 @pytest.mark.asyncio
-async def test_send_rpc_formatting_splitting_typing_and_errors() -> None:
+async def test_send_rpc_formatting_splitting_typing_and_errors(tmp_path) -> None:
     def make_send():
         ch = _make_channel()
         client = _FakeHTTPClient()
@@ -1991,10 +1997,14 @@ async def test_send_rpc_formatting_splitting_typing_and_errors() -> None:
     assert "groupId" in client.posts[1]["json"]["params"]
     assert "recipient" not in client.posts[1]["json"]["params"]
 
+    attachment = tmp_path / "file.jpg"
+    attachment.write_bytes(b"jpeg")
     await ch.send(OutboundMessage(
-        channel="signal", chat_id="+19995550001", content="see attachment", media=["/tmp/file.jpg"],
+        channel="signal", chat_id="+19995550001", content="see attachment", media=[str(attachment)],
     ))
-    assert client.posts[2]["json"]["params"].get("attachments") == ["/tmp/file.jpg"]
+    assert client.posts[2]["json"]["params"].get("attachments") == [
+        "data:image/jpeg;filename=file.jpg;base64," + base64.b64encode(b"jpeg").decode("ascii"),
+    ]
 
     before = len(client.posts)
     await ch.send(OutboundMessage(channel="signal", chat_id="+19995550001", content=""))
@@ -2051,3 +2061,46 @@ async def test_send_rpc_formatting_splitting_typing_and_errors() -> None:
 
     with pytest.raises(RuntimeError, match="Not connected"):
         await _make_channel()._send_request("testMethod")
+
+
+def test_inbound_policy_dm_group_mention_and_buffer() -> None:
+    def call(
+        ch: SignalChannel,
+        *,
+        sender_id: str = "+19995550001",
+        sender_number: str = "+19995550001",
+        group_id: str | None = None,
+        is_group_message: bool = False,
+        message_text: str = "hi",
+        mentions: list | None = None,
+        sender_name: str | None = "Alice",
+        timestamp: int | None = 1000,
+    ) -> tuple[bool, str]:
+        return ch._check_inbound_policy(
+            sender_id=sender_id, sender_number=sender_number, group_id=group_id,
+            is_group_message=is_group_message, message_text=message_text,
+            mentions=mentions or [], sender_name=sender_name, timestamp=timestamp,
+        )
+
+    assert call(_make_channel(dm_enabled=True, dm_policy="open")) == (True, "+19995550001")
+    assert call(_make_channel(dm_enabled=False))[0] is False
+    assert call(_make_channel(dm_policy="allowlist", dm_allow_from=["+12223334444"]), sender_id="+19995550001")[0] is False
+    assert call(_make_channel(dm_policy="allowlist", dm_allow_from=["+19995550001"]), sender_id="+19995550001")[0] is True
+
+    ch_dis_grp = _make_channel(group_enabled=False)
+    assert call(ch_dis_grp, is_group_message=True, group_id="g1")[0] is False
+    assert "g1" not in ch_dis_grp._group_buffers
+
+    ch_grp = _make_channel(group_enabled=True, group_policy="open", phone_number="+10000000000", require_mention=True)
+    allowed, chat_id = call(
+        ch_grp, is_group_message=True, group_id="g1",
+        message_text="hello @bot", mentions=[{"number": "+10000000000", "start": 6, "length": 4}],
+    )
+    assert allowed is True and chat_id == "g1"
+    assert call(ch_grp, is_group_message=True, group_id="g1", message_text="plain talk")[0] is False
+    assert call(ch_grp, is_group_message=True, group_id="g1", message_text="/help")[0] is True
+
+    ch_buf = _make_channel(group_enabled=True, group_policy="open", require_mention=False)
+    call(ch_buf, is_group_message=True, group_id="g1", message_text="first")
+    call(ch_buf, is_group_message=True, group_id="g1", message_text="second")
+    assert len(ch_buf._group_buffers["g1"]) == 2

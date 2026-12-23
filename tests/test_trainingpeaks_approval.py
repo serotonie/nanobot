@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from nanobot.skills.trainingpeaks.approval import approval_request
+from nanobot.skills.trainingpeaks.scripts.approval import approval_request
 
 
 class ApprovalTests(unittest.TestCase):

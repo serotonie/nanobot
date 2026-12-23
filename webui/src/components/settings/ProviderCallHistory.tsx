@@ -109,9 +109,9 @@ export function ProviderCallHistory({ timeZone }: { timeZone?: string }) {
               {chartGroups.map(group => {
                 const value = metric.value(group);
                 const display = metric.key === "tokens" ? number.format(value) : number.format(Number(value.toFixed(2)));
-                const label = `${group.provider} · ${group.model} — ${metric.label}: ${display}`;
+                const label = `${group.provider} / ${group.model}, ${metric.label}: ${display}`;
                 return <div key={JSON.stringify([group.provider, group.model])} className="text-xs">
-                  <div className="flex justify-between gap-2"><span className="break-all">{group.provider} · {group.model}</span><span>{display}</span></div>
+                  <div className="flex justify-between gap-2"><span className="break-all">{group.provider} / {group.model}</span><span>{display}</span></div>
                   <progress className="w-full" aria-label={label} value={value} max={maximum} />
                 </div>;
               })}
@@ -121,12 +121,12 @@ export function ProviderCallHistory({ timeZone }: { timeZone?: string }) {
       </div>}
       <div className="space-y-2">
         {data.groups.map(group => <div key={JSON.stringify([group.provider, group.model])} className="rounded-control border border-border p-3 text-sm">
-          <div className="font-medium break-all">{group.provider} · {group.model}</div>
+          <div className="font-medium break-all">{group.provider} / {group.model}</div>
           <div className="mt-1 text-muted-foreground">
             {t("settings.callHistory.summary", {
               calls: number.format(group.requests), failures: number.format(group.failed_requests),
               tokens: number.format(group.total_tokens), seconds: (group.duration_ms / group.requests / 1000).toFixed(1),
-              defaultValue: "{{calls}} calls · {{failures}} failed · {{tokens}} tokens · {{seconds}} s average",
+              defaultValue: "{{calls}} calls, {{failures}} failed, {{tokens}} tokens, {{seconds}} s average",
             })}
           </div>
           {group.estimated_tokens > 0 && <div className="text-xs text-muted-foreground">
@@ -140,12 +140,12 @@ export function ProviderCallHistory({ timeZone }: { timeZone?: string }) {
       {data.groups_truncated && <p className="text-sm text-muted-foreground">{t("settings.callHistory.truncated", { defaultValue: "Showing the 100 most active provider/model groups." })}</p>}
       <div className="space-y-2">
         {data.calls.map(call => <article key={call.id} className="rounded-control border border-border p-3 text-sm">
-          <div className="font-medium break-all">{call.provider} · {call.model}</div>
+          <div className="font-medium break-all">{call.provider} / {call.model}</div>
           <div className="mt-1 text-muted-foreground">
-            {date.format(call.started_at_ms)} · {call.source} · {((call.duration_ms ?? 0) / 1000).toFixed(1)} s
-            {call.total_tokens != null && ` · ${number.format(call.total_tokens)} tokens`}
-            {(call.finish_reason === "error" || call.finish_reason === "cancelled") && ` · ${t("settings.callHistory.failed", { defaultValue: "Failed or cancelled" })}`}
-            {call.error_kind && ` · ${call.error_kind}${call.error_status_code ? ` (${call.error_status_code})` : ""}`}
+            {date.format(call.started_at_ms)}, {call.source}, {((call.duration_ms ?? 0) / 1000).toFixed(1)} s
+            {call.total_tokens != null && `, ${number.format(call.total_tokens)} tokens`}
+            {(call.finish_reason === "error" || call.finish_reason === "cancelled") && `, ${t("settings.callHistory.failed", { defaultValue: "Failed or cancelled" })}`}
+            {call.error_kind && `, ${call.error_kind}${call.error_status_code ? ` (${call.error_status_code})` : ""}`}
           </div>
           {call.fallback_chain_id && <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
             <Button variant="outline" size="sm" onClick={() => {

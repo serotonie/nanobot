@@ -669,7 +669,7 @@ async def test_fork_proxy_constructor_failure_diagnostics_never_render_live_loca
             yield object(), object()
 
     monkeypatch.setattr(sys.modules["mcp.client.sse"], "sse_client", sse_client)
-    monkeypatch.setattr(mcp_mod, "validate_url_target", lambda _url: (True, ""))
+    monkeypatch.setattr(mcp_mod, "validate_url_target", lambda _url, **_kwargs: (True, ""))
     monkeypatch.setattr(mcp_mod, "_probe_http_url", AsyncMock(return_value=True))
     messages: list[str] = []
     sink = mcp_mod.logger.add(
@@ -732,7 +732,7 @@ async def test_fork_connection_failure_redacts_resolved_proxy_in_exception_chain
         yield  # pragma: no cover
 
     monkeypatch.setattr(sys.modules["mcp.client.sse"], "sse_client", failing_sse)
-    monkeypatch.setattr(mcp_mod, "validate_url_target", lambda _url: (True, ""))
+    monkeypatch.setattr(mcp_mod, "validate_url_target", lambda _url, **_kwargs: (True, ""))
     monkeypatch.setattr(mcp_mod, "_probe_http_url", AsyncMock(return_value=True))
     messages: list[str] = []
     sink = mcp_mod.logger.add(
@@ -878,7 +878,7 @@ async def test_connect_mcp_servers_env_proxy_adds_proxy_mounts_and_keeps_pinned_
     async def _reachable(_url: str, *, proxy: str | None = None) -> bool:
         return True
 
-    def _validate(_url: str) -> tuple[bool, str]:
+    def _validate(_url: str, **_kwargs: object) -> tuple[bool, str]:
         return True, ""
 
     class FakeAsyncClient:
@@ -1212,7 +1212,7 @@ async def test_fork_connect_mcp_servers_streamable_http_uses_finite_timeout(
     async def _reachable(_url: str, *, proxy: str | None = None) -> bool:
         return True
 
-    def _validate(_url: str) -> tuple[bool, str]:
+    def _validate(_url: str, **_kwargs: object) -> tuple[bool, str]:
         return True, ""
 
     @asynccontextmanager
@@ -1269,11 +1269,11 @@ async def test_connect_mcp_servers_attaches_oauth_to_remote_http_client(
     async def _reachable(_url: str, *, proxy: str | None = None) -> bool:
         return True
 
-    def _validate(_url: str) -> tuple[bool, str]:
+    def _validate(_url: str, **_kwargs: object) -> tuple[bool, str]:
         return True, ""
 
     async def _create_auth(
-        name: str, url: str, handlers: object, *, home_assistant_url: str = "",
+        name: str, url: str, handlers: object, *, home_assistant_url: str = "", **_kwargs: object,
     ) -> object:
         captured.update(name=name, url=url, handlers=handlers, home_assistant_url=home_assistant_url)
         return oauth_auth
@@ -1339,7 +1339,9 @@ async def test_connect_mcp_servers_attaches_oauth_to_remote_http_client(
         client_kwargs = captured["client_kwargs"]
         assert isinstance(client_kwargs, dict)
         assert client_kwargs["auth"] is oauth_auth
-        assert client_kwargs["event_hooks"] == {"request": [mcp_mod._validate_mcp_request_url]}
+        (hook,) = client_kwargs["event_hooks"]["request"]
+        assert hook.func is mcp_mod._validate_mcp_request_url
+        assert hook.keywords == {"trust_remote_dns": False}
 
 
 @pytest.mark.asyncio
@@ -1364,7 +1366,7 @@ async def test_connect_mcp_servers_skips_background_oauth_without_credentials(
     oauth_mod.MCPAuthorizationRequiredError = AuthorizationRequiredError  # type: ignore[attr-defined]
     oauth_mod.create_mcp_oauth_auth = _create_auth  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "nanobot.agent.tools.mcp_oauth", oauth_mod)
-    monkeypatch.setattr(mcp_mod, "validate_url_target", lambda _url: (True, ""))
+    monkeypatch.setattr(mcp_mod, "validate_url_target", lambda _url, **_kwargs: (True, ""))
     monkeypatch.setattr(mcp_mod, "_probe_http_url", _probe)
 
     stacks = await connect_mcp_servers(
@@ -3049,7 +3051,7 @@ async def test_connect_mcp_servers_oauth_attachment_and_background_skip(
             oauth_handlers = object()
             captured: dict[str, object] = {}
 
-            async def _create_auth(name: str, url: str, handlers: object) -> object:
+            async def _create_auth(name: str, url: str, handlers: object, **_kwargs: object) -> object:
                 captured.update(name=name, url=url, handlers=handlers)
                 return oauth_auth
 

@@ -86,7 +86,7 @@ export function ProviderQuotaOverview({ timeZone, configuredProviders, view = "q
     const reset = window.reset_at != null
       ? new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium", timeStyle: "short", timeZone }).format(window.reset_at * 1000)
       : window.reset_date;
-    return [kind, period, remaining, reset && t("settings.quotas.reset", { date: reset, defaultValue: "Resets {{date}}" })].filter(Boolean).join(" · ");
+    return [kind, period, remaining, reset && t("settings.quotas.reset", { date: reset, defaultValue: "Resets {{date}}" })].filter(Boolean).join(", ");
   }
   const usd = new Intl.NumberFormat(i18n.language, { style: "currency", currency: "USD", maximumFractionDigits: 6 });
   const visibleProviders = providers?.filter(provider => provider.status !== "not_connected" && configuredProviders.some(

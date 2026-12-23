@@ -23,7 +23,7 @@ from referencing.exceptions import Unresolvable
 
 def _finite_number(_checker: TypeChecker, value: Any) -> bool:
     # Python's JSON decoder accepts NaN/Infinity, but JSON numbers must be finite.
-    return Draft202012Validator.TYPE_CHECKER.is_type(value, "number") and (
+    return Draft202012Validator.TYPE_CHECKER.is_type(value, "number") and (  # pyright: ignore[reportUnknownMemberType]
         not isinstance(value, float) or math.isfinite(value)
     )
 

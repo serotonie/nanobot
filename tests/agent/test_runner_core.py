@@ -689,32 +689,6 @@ async def test_runner_max_iterations_malformed_and_empty_recovery():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("max_iterations", [1, 3])
-async def test_optional_blank_continuation_preserves_existing_reply(max_iterations):
-    from nanobot.agent.runner import AgentRunner
-
-    provider = MagicMock(spec=LLMProvider)
-    provider.chat_stream_with_retry = AsyncMock(side_effect=[
-        LLMResponse(content="I will recheck that answer.", finish_reason="length"),
-        LLMResponse(content="", finish_reason="stop"),
-    ])
-    tools = MagicMock()
-    tools.get_definitions.return_value = []
-
-    result = await AgentRunner().run(make_run_spec(
-        provider, tools=tools, model="test-model", max_iterations=max_iterations,
-        initial_messages=[{"role": "user", "content": "Reaction feedback: 👎"}],
-        max_tool_result_chars=_MAX_TOOL_RESULT_CHARS,
-        response_optional=True,
-    ))
-
-    assert result.final_content == "I will recheck that answer."
-    assert result.stop_reason == ("max_iterations" if max_iterations == 1 else "completed")
-    assert result.error is None
-    assert provider.chat_stream_with_retry.await_count == 2
-
-
-@pytest.mark.asyncio
 async def test_runner_policy_terminals_and_length_recovery():
     from nanobot.agent.runner import AgentRunner
 
@@ -881,3 +855,29 @@ async def test_runner_request_and_interrupted_output_ownership(tmp_path):
         assert persisted_interrupted == persisted_message(interrupted)
         assert persisted_interrupted["response_input_ids"] == ([] if automated else ["input-1"])
         assert any(interrupted in cp["preceding_messages"] for cp in checkpoints)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("max_iterations", [1, 3])
+async def test_optional_blank_continuation_preserves_existing_reply(max_iterations):
+    from nanobot.agent.runner import AgentRunner
+
+    provider = MagicMock(spec=LLMProvider)
+    provider.chat_stream_with_retry = AsyncMock(side_effect=[
+        LLMResponse(content="I will recheck that answer.", finish_reason="length"),
+        LLMResponse(content="", finish_reason="stop"),
+    ])
+    tools = MagicMock()
+    tools.get_definitions.return_value = []
+
+    result = await AgentRunner().run(make_run_spec(
+        provider, tools=tools, model="test-model", max_iterations=max_iterations,
+        initial_messages=[{"role": "user", "content": "Reaction feedback: 👎"}],
+        max_tool_result_chars=_MAX_TOOL_RESULT_CHARS,
+        response_optional=True,
+    ))
+
+    assert result.final_content == "I will recheck that answer."
+    assert result.stop_reason == ("max_iterations" if max_iterations == 1 else "completed")
+    assert result.error is None
+    assert provider.chat_stream_with_retry.await_count == 2

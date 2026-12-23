@@ -75,24 +75,23 @@ describe("McpManagementDialog", () => {
       lazy: false,
       eagerTools: [],
     });
-  });
+    cleanup();
 
-  it("saves lazy loading with per-tool opt-outs", () => {
-    const onToolsChange = vi.fn();
-    renderDialog({ initialTab: "tools", onToolsChange });
+    // Lazy loading saves with per-tool opt-outs
+    {
+      const onLazyToolsChange = vi.fn();
+      renderDialog({ initialTab: "tools", onToolsChange: onLazyToolsChange });
+      const lazyDialog = screen.getByRole("dialog", { name: "Docs MCP" });
+      fireEvent.click(within(lazyDialog).getByRole("checkbox", { name: /Load tools on demand/ }));
+      fireEvent.click(within(lazyDialog).getByRole("checkbox", { name: /Always loaded: search_docs/ }));
+      fireEvent.click(within(lazyDialog).getByRole("button", { name: "Save changes" }));
+      expect(onLazyToolsChange).toHaveBeenCalledWith("docs", ["*"], {
+        lazy: true,
+        eagerTools: ["search_docs"],
+      });
+      cleanup();
+    }
 
-    const dialog = screen.getByRole("dialog", { name: "Docs MCP" });
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: /Load tools on demand/ }));
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: /Always loaded: search_docs/ }));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
-
-    expect(onToolsChange).toHaveBeenCalledWith("docs", ["*"], {
-      lazy: true,
-      eagerTools: ["search_docs"],
-    });
-  });
-
-  it("filters tools while keeping connection controls available", async () => {
     const onAction = vi.fn();
     renderDialog({ initialTab: "tools", onAction });
 

@@ -1135,6 +1135,7 @@ async def connect_mcp_servers(
                         name,
                         cfg.url,
                         (oauth_handlers or {}).get(name),
+                        client_id=cfg.oauth_client_id,
                         home_assistant_url=cfg.oauth_home_assistant_url,
                     )
                 except MCPAuthorizationRequiredError:

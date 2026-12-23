@@ -120,7 +120,8 @@ async def _listen_once(
         from nanobot.agent.tools.mcp_oauth import create_mcp_oauth_auth
 
         auth = await create_mcp_oauth_auth(
-            name, server.url, home_assistant_url=server.oauth_home_assistant_url,
+            name, server.url, client_id=server.oauth_client_id,
+            home_assistant_url=server.oauth_home_assistant_url,
         )
     changed = asyncio.Event()
     disconnected: Exception | None = None

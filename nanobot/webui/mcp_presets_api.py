@@ -1003,6 +1003,7 @@ def _build_mcp_server_config(
     lazy: bool = False,
     lazy_ttl_minutes: int = 30,
     eager_tools: list[str] | None = None,
+    oauth_client_id: str = "",
     oauth_home_assistant_url: str = "",
 ) -> MCPServerConfig:
     transport = _normalize_transport(transport_raw, command=command, url=url)
@@ -1013,9 +1014,16 @@ def _build_mcp_server_config(
     auth = _normalize_auth(auth_raw, transport=transport, url=url, headers=headers)
     if oauth_home_assistant_url and auth != "oauth":
         raise McpPresetError("Home Assistant OAuth URL requires OAuth authentication")
+    if oauth_client_id and auth != "oauth":
+        raise McpPresetError("OAuth client ID requires OAuth authentication")
+    if oauth_client_id and oauth_home_assistant_url:
+        raise McpPresetError("OAuth client ID cannot be combined with Home Assistant OAuth")
+    if oauth_client_id != oauth_client_id.strip():
+        raise McpPresetError("OAuth client ID must not have surrounding whitespace")
     return MCPServerConfig(
         type=transport,
         auth=auth,
+        oauth_client_id=oauth_client_id,
         oauth_home_assistant_url=oauth_home_assistant_url,
         command=command if transport == "stdio" else "",
         args=args,
@@ -1115,6 +1123,9 @@ def _mcp_server_config(name: str, raw: Any) -> tuple[str, MCPServerConfig]:
     )
     if not isinstance(oauth_home_assistant_url, str):
         raise McpPresetError(f"MCP server '{server_name}' oauthHomeAssistantUrl must be a string")
+    oauth_client_id = server.get("oauthClientId", server.get("oauth_client_id", ""))
+    if not isinstance(oauth_client_id, str):
+        raise McpPresetError(f"MCP server '{server_name}' oauthClientId must be a string")
     if not isinstance(enabled_tools_value, list):
         enabled_tools_value = ["*"]
     else:
@@ -1136,6 +1147,7 @@ def _mcp_server_config(name: str, raw: Any) -> tuple[str, MCPServerConfig]:
         lazy=lazy_value,
         lazy_ttl_minutes=lazy_ttl_value,
         eager_tools=cast(list[str], eager_tools_value),
+        oauth_client_id=oauth_client_id,
         oauth_home_assistant_url=oauth_home_assistant_url,
         stdio_error=f"MCP server '{server_name}' stdio transport requires a command",
         remote_error=f"MCP server '{server_name}' remote transport requires a URL",
@@ -1171,6 +1183,7 @@ def _oauth_credentials_replaced(
     return (
         replacement.auth != "oauth"
         or replacement.url != previous.url
+        or replacement.oauth_client_id != previous.oauth_client_id
         or replacement.oauth_home_assistant_url != previous.oauth_home_assistant_url
     )
 
@@ -1186,6 +1199,7 @@ def custom_mcp_action(
         name, cfg = _custom_server_from_query(query)
         previous = config.tools.mcp_servers.get(name)
         if previous is not None and cfg.auth == previous.auth == "oauth" and cfg.url == previous.url:
+            cfg.oauth_client_id = previous.oauth_client_id
             cfg.oauth_home_assistant_url = previous.oauth_home_assistant_url
         _validate_proxy(cfg, config.network)
         delete_credentials = _oauth_credentials_replaced(previous, cfg)

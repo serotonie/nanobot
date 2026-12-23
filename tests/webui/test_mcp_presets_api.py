@@ -1014,6 +1014,29 @@ async def test_home_assistant_oauth_import_survives_edit_and_origin_change_clear
     assert not mcp_oauth_has_credentials("home", server_url)
 
 
+@pytest.mark.asyncio
+async def test_fixed_oauth_client_import_survives_edit_and_change_clears_credentials(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_config(tmp_path, monkeypatch)
+    server_url = "https://mcp.example.com/mcp"
+    server = {"url": server_url, "auth": "oauth", "oauthClientId": "registered-client"}
+    custom_mcp_action("import", {"config": [json.dumps({"mcpServers": {"nextcloud": server}})]})
+    assert load_config().tools.mcp_servers["nextcloud"].oauth_client_id == "registered-client"
+
+    custom_mcp_action("custom", {
+        "name": ["nextcloud"], "transport": ["streamableHttp"],
+        "url": [server_url], "auth": ["oauth"],
+    })
+    assert load_config().tools.mcp_servers["nextcloud"].oauth_client_id == "registered-client"
+
+    await MCPOAuthStorage("nextcloud", server_url).set_tokens(OAuthToken(access_token="secret"))
+    server["oauthClientId"] = "replacement-client"
+    custom_mcp_action("import", {"config": [json.dumps({"mcpServers": {"nextcloud": server}})]})
+    assert not mcp_oauth_has_credentials("nextcloud", server_url)
+
+
 def test_import_and_tools_action_keep_lazy_loading_settings(
     tmp_path,
     monkeypatch: pytest.MonkeyPatch,

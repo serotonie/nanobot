@@ -872,6 +872,83 @@ async def test_home_assistant_rejects_plain_http_browser_authorization(
 
 
 @pytest.mark.asyncio
+async def test_fixed_public_client_reconnects_after_credentials_are_deleted(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_data_dir(tmp_path, monkeypatch)
+    server_url = "https://mcp.example.com/mcp"
+    authorization_url = ""
+    requests: list[str] = []
+
+    async def redirect(url: str) -> None:
+        nonlocal authorization_url
+        authorization_url = url
+
+    async def callback() -> tuple[str, str | None]:
+        params = parse_qs(urlsplit(authorization_url).query)
+        assert params["client_id"] == ["registered-client"]
+        return "authorization-code", params["state"][0]
+
+    async def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(str(request.url))
+        if str(request.url) == server_url:
+            if request.headers.get("Authorization") == "Bearer access-token":
+                return httpx.Response(200)
+            return httpx.Response(401, headers={
+                "WWW-Authenticate": (
+                    'Bearer resource_metadata="https://mcp.example.com/'
+                    '.well-known/oauth-protected-resource"'
+                ),
+            })
+        if request.url.path == "/.well-known/oauth-protected-resource":
+            return httpx.Response(200, json={
+                "resource": server_url,
+                "authorization_servers": ["https://auth.example.com"],
+            })
+        if request.url.path == "/.well-known/oauth-authorization-server":
+            return httpx.Response(200, json={
+                "issuer": "https://auth.example.com",
+                "authorization_endpoint": "https://auth.example.com/authorize",
+                "token_endpoint": "https://auth.example.com/token",
+                "response_types_supported": ["code"],
+                "code_challenge_methods_supported": ["S256"],
+            })
+        if request.url.path == "/token":
+            params = parse_qs(request.content.decode())
+            assert params["client_id"] == ["registered-client"]
+            assert params["code_verifier"]
+            return httpx.Response(200, json={
+                "access_token": "access-token",
+                "refresh_token": "refresh-token",
+                "token_type": "Bearer",
+                "expires_in": 3600,
+            })
+        return httpx.Response(404)
+
+    for attempt in range(2):
+        auth = await create_mcp_oauth_auth(
+            "nextcloud", server_url,
+            MCPOAuthHandlers(
+                "https://agent.example/auth/mcp/callback",
+                redirect,
+                callback,
+                reset_credentials=True,
+            ),
+            client_id="registered-client",
+        )
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond), auth=auth) as client:
+            assert (await client.get(server_url)).status_code == 200
+        if attempt == 0:
+            assert delete_mcp_oauth_credentials("nextcloud")
+            assert not mcp_oauth_has_credentials("nextcloud", server_url)
+
+    assert not any(url.endswith("/register") for url in requests)
+    with pytest.raises(MCPAuthorizationRequiredError, match="configuration changed"):
+        await create_mcp_oauth_auth("nextcloud", server_url, client_id="another-client")
+
+
+@pytest.mark.asyncio
 async def test_full_sdk_oauth_flow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     server_url = "https://mcp.example.com/mcp"
     # Official MCP SDK completes full discovery, registration, and token exchange.

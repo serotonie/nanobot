@@ -887,9 +887,14 @@ async def create_mcp_oauth_auth(
     server_url: str,
     handlers: MCPOAuthHandlers | None = None,
     *,
+    client_id: str = "",
     home_assistant_url: str = "",
 ) -> OAuthClientProvider:
     """Build the official MCP SDK OAuth provider for one configured server."""
+    if client_id and home_assistant_url:
+        raise ValueError("A fixed OAuth client ID cannot be combined with Home Assistant OAuth")
+    if client_id != client_id.strip():
+        raise ValueError("OAuth client ID must not have surrounding whitespace")
     storage = MCPOAuthStorage(server_name, server_url)
     if home_assistant_url:
         _home_assistant_authorization_url(home_assistant_url)
@@ -904,22 +909,23 @@ async def create_mcp_oauth_auth(
         redirect_uri = handlers.redirect_uri
         redirect_handler = handlers.redirect_handler
         callback_handler = handlers.callback_handler
-        if home_assistant_url:
-            client_id = f"{_http_origin(redirect_uri, https_only=True)}/"
+        if client_id or home_assistant_url:
+            configured_client_id = client_id or f"{_http_origin(redirect_uri, https_only=True)}/"
             previous = await storage.get_snapshot()
             if (
                 previous.client_info is None
-                or previous.client_info.client_id != client_id
+                or previous.client_info.client_id != configured_client_id
                 or (
-                    previous.oauth_metadata is not None
+                    home_assistant_url
+                    and previous.oauth_metadata is not None
                     and str(previous.oauth_metadata.authorization_endpoint)
                     != _home_assistant_authorization_url(home_assistant_url)
                 )
             ) and previous.tokens is not None:
                 await storage.clear_tokens_and_client()
             await storage.set_client_info(OAuthClientInformationFull(
-                client_id=client_id,
-                issuer=_http_origin(server_url),
+                client_id=configured_client_id,
+                issuer=_http_origin(server_url) if home_assistant_url else None,
                 redirect_uris=[AnyUrl(redirect_uri)],
                 token_endpoint_auth_method="none",
             ))
@@ -929,7 +935,11 @@ async def create_mcp_oauth_auth(
             # startup. Interactive OAuth begins only after an explicit user action.
             raise MCPAuthorizationRequiredError("MCP server requires browser authorization")
         redirect_uri = await storage.redirect_uri() or _DEFAULT_REDIRECT_URI
-        if home_assistant_url:
+        if client_id:
+            snapshot = await storage.get_snapshot()
+            if snapshot.client_info is None or snapshot.client_info.client_id != client_id:
+                raise MCPAuthorizationRequiredError("OAuth client configuration changed; reconnect")
+        elif home_assistant_url:
             snapshot = await storage.get_snapshot()
             client_id = f"{_http_origin(redirect_uri, https_only=True)}/"
             if (

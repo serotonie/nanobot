@@ -2257,6 +2257,8 @@ The [MCP service presets](./mcp-presets.md) include hosted services with browser
 
 nanobot opens the server's authorization page and handles the callback through the gateway. The tools become available immediately when hot reload succeeds; otherwise the WebUI asks for a restart. OAuth tokens and dynamic client registration data are stored in the nanobot data directory under `auth/mcp.json`; they are not written to `config.json`. Removing the MCP server from Apps also removes its saved OAuth credentials. Normal gateway startup never opens a browser or registers a new OAuth client when credentials are missing—interactive authorization starts only after a user clicks **Connect**.
 
+For a pre-registered public OAuth client, set `oauthClientId` on the MCP server in the configuration or in an imported MCP JSON configuration. Register the WebUI callback URL with the server, then connect from Apps as usual. The client must support PKCE and token endpoint authentication method `none`; client secrets are not supported. Changing the client ID requires reconnecting.
+
 For a remotely accessed WebUI, HTTPS is recommended. Configure `channels.websocket.publicWsUrl` with the browser-facing `wss://` endpoint so nanobot can register the matching HTTPS callback and finish automatically. A loopback WebUI may use HTTP. When a remote WebUI is served over plain HTTP, nanobot instead registers a localhost callback and asks you to paste the complete callback URL from the browser address bar after authorization.
 
 > [!IMPORTANT]

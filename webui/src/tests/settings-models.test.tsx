@@ -1247,8 +1247,9 @@ describe("Settings models", () => {
       const writerRow = await screen.findByTestId("model-call-order-row-Writer");
       expect(onSettingsChange, String(optimized)).toHaveBeenLastCalledWith(expect.objectContaining({ usage: payload.usage }));
       await waitFor(() => expect(screen.queryByRole("dialog", { name: "New preset" }), String(optimized)).not.toBeInTheDocument());
-      expect(screen.getByRole("status"), String(optimized)).toHaveTextContent("Preset saved");
-      expect(screen.getByRole("status"), String(optimized)).toHaveTextContent("Writer");
+      const toast = await screen.findByRole("status");
+      expect(toast, String(optimized)).toHaveTextContent("Preset saved");
+      expect(toast, String(optimized)).toHaveTextContent("Writer");
       expect(within(writerRow).getByRole("switch", { name: "Disable preset" }), String(optimized)).toBeChecked();
       expect(screen.getAllByText("Writer").length, String(optimized)).toBeGreaterThan(0);
       await resetSubtest();
@@ -1317,7 +1318,7 @@ describe("Settings models", () => {
         20_000,
       ));
       await waitFor(() => expect(screen.queryByRole("dialog", { name: "New preset" })).not.toBeInTheDocument());
-      expect(screen.getByRole("status")).toHaveTextContent("Preset saved");
+      expect(await screen.findByRole("status")).toHaveTextContent("Preset saved");
       const toastBackButton = screen.getAllByRole("button", { name: "Back to chat" }).at(-1)!;
       await user.click(toastBackButton);
       expect(onBackToChat).toHaveBeenCalledTimes(1);

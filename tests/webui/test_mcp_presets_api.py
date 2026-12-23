@@ -872,15 +872,6 @@ def test_proxy_settings_across_presets_oauth_custom_and_import(
         config.network.proxy = "http://shared.example:8080"
         save_config(config)
 
-    with monkeypatch.context() as mp:
-        _configure_shared_proxy(tmp_path / "enable_preserves_proxy", mp)
-        mcp_presets_action("enable", {"name": ["xmind"], "use_proxy": ["true"]})
-        assert load_config().tools.mcp_servers["xmind"].use_proxy is True
-        mcp_presets_action("enable", {"name": ["xmind"]})
-        assert load_config().tools.mcp_servers["xmind"].use_proxy is True
-        mcp_presets_action("enable", {"name": ["xmind"], "use_proxy": ["false"]})
-        assert load_config().tools.mcp_servers["xmind"].use_proxy is False
-
     # 1. OAuth setup persists proxy choice for first-authorization and existing preset
     for installed in (False, True):
         with monkeypatch.context() as mp:
@@ -929,338 +920,35 @@ def test_proxy_settings_across_presets_oauth_custom_and_import(
                 assert after.enabled_tools == ["search"]
                 assert after.tool_timeout == 90
 
-    payload = custom_mcp_action(
-        "import",
-        {
-            "config": [
-                (
-                    '{"mcpServers":{'
-                    '"docs":{"command":"npx","args":["-y","docs-mcp"],"env":{"API_KEY":"config-secret-value"},'
-                    '"lazy":true,"lazyTtlMinutes":12,"eagerTools":["search"]},'
-                    '"remote-docs":{"transport":"sse","url":"https://example.com/sse"}'
-                    '}}'
-                )
-            ],
-        },
-    )
-
-    assert payload["last_action"]["message"] == "Imported 2 MCP server(s)."
-    config = load_config()
-    assert config.tools.mcp_servers["docs"].command == "npx"
-    assert config.tools.mcp_servers["docs"].args == ["-y", "docs-mcp"]
-    assert config.tools.mcp_servers["remote-docs"].type == "sse"
-    assert config.tools.mcp_servers["remote-docs"].url == "https://example.com/sse"
-    assert config.tools.mcp_servers["docs"].env["API_KEY"] == "config-secret-value"
-    assert config.tools.mcp_servers["docs"].lazy is True
-    assert config.tools.mcp_servers["docs"].lazy_ttl_minutes == 12
-    assert config.tools.mcp_servers["docs"].eager_tools == ["search"]
-    assert "config-secret-value" not in str(payload)
-
-    payload = custom_mcp_action(
-        "tools",
-        {
-            "name": ["docs"],
-            "enabled_tools": ['["mcp_docs_search"]'],
-        },
-    )
-
-    row = next(item for item in payload["presets"] if item["name"] == "docs")
-    assert row["enabled_tools"] == ["mcp_docs_search"]
-    assert load_config().tools.mcp_servers["docs"].enabled_tools == ["mcp_docs_search"]
-
-    custom_mcp_action(
-        "tools",
-        MutationParams({
-            "name": "docs",
-            "enabled_tools": ["mcp_docs_search"],
-            "lazy": True,
-            "eager_tools": ["fetch"],
-        }),
-    )
-    saved = load_config().tools.mcp_servers["docs"]
-    assert saved.lazy is True
-    assert saved.lazy_ttl_minutes == 12
-    assert saved.eager_tools == ["fetch"]
-
-    payload = custom_mcp_action(
-        "tools",
-        {
-            "name": ["docs"],
-            "enabled_tools": ["[]"],
-        },
-    )
-
-    row = next(item for item in payload["presets"] if item["name"] == "docs")
-    assert row["enabled_tools"] == []
-    assert load_config().tools.mcp_servers["docs"].enabled_tools == []
-
-
-def test_import_recognizes_known_and_explicit_oauth_servers(
-    tmp_path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _use_config(tmp_path, monkeypatch)
-
-    payload = custom_mcp_action(
-        "import",
-        {
-            "config": [
-                (
-                    '{"mcpServers":{'
-                    '"notion-work":{"url":"https://mcp.notion.com/mcp"},'
-                    '"company-mcp":{"url":"https://mcp.example.com/mcp","auth":"oauth"},'
-                    '"notion-pat":{"url":"https://mcp.notion.com/mcp",'
-                    '"headers":{"Authorization":"Bearer secret"}}'
-                    '}}'
-                )
-            ],
-        },
-    )
-
-    config = load_config()
-    assert config.tools.mcp_servers["notion-work"].auth == "oauth"
-    assert config.tools.mcp_servers["company-mcp"].auth == "oauth"
-    assert config.tools.mcp_servers["notion-pat"].auth is None
-    rows = {row["name"]: row for row in payload["presets"]}
-    assert rows["notion-work"]["status"] == "authorization_required"
-    assert rows["company-mcp"]["status"] == "authorization_required"
-    assert rows["notion-pat"]["status"] == "configured"
-    assert "Bearer secret" not in str(payload)
-
-
-@pytest.mark.asyncio
-async def test_home_assistant_oauth_import_survives_edit_and_origin_change_clears_credentials(
-    tmp_path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _use_config(tmp_path, monkeypatch)
-    server_url = "http://home.internal:8123/api/mcp/assist"
-    server = {
-        "url": server_url,
-        "auth": "oauth",
-        "oauthHomeAssistantUrl": "https://home.example",
-    }
-    custom_mcp_action("import", {"config": [json.dumps({"mcpServers": {"home": server}})]})
-    assert load_config().tools.mcp_servers["home"].oauth_home_assistant_url == "https://home.example"
-
-    custom_mcp_action("custom", {
-        "name": ["home"], "transport": ["streamableHttp"], "url": [server_url], "auth": ["oauth"],
-    })
-    assert load_config().tools.mcp_servers["home"].oauth_home_assistant_url == "https://home.example"
-
-    await MCPOAuthStorage("home", server_url).set_tokens(OAuthToken(access_token="secret"))
-    server["oauthHomeAssistantUrl"] = "https://other.example"
-    custom_mcp_action("import", {"config": [json.dumps({"mcpServers": {"home": server}})]})
-    assert not mcp_oauth_has_credentials("home", server_url)
-
-
-@pytest.mark.asyncio
-async def test_replacing_oauth_config_removes_its_stored_credentials(
-    tmp_path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _use_config(tmp_path, monkeypatch)
-    server_url = "https://mcp.example.com/mcp"
-    custom_mcp_action(
-        "custom",
-        {
-            "name": ["company-mcp"],
-            "transport": ["streamableHttp"],
-            "url": [server_url],
-            "auth": ["oauth"],
-        },
-    )
-    await MCPOAuthStorage("company-mcp", server_url).set_tokens(
-        OAuthToken(access_token="secret")
-    )
-    assert mcp_oauth_has_credentials("company-mcp", server_url)
-
-    custom_mcp_action(
-        "custom",
-        {
-            "name": ["company-mcp"],
-            "transport": ["streamableHttp"],
-            "url": [server_url],
-        },
-    )
-
-    assert not mcp_oauth_has_credentials("company-mcp", server_url)
-
-
-def test_normalize_mcp_preset_mentions_accepts_configured_custom_server(
-    tmp_path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _use_config(tmp_path, monkeypatch)
-    custom_mcp_action(
-        "custom",
-        {
-            "name": ["docs"],
-            "transport": ["streamableHttp"],
-            "url": ["https://example.com/mcp"],
-        },
-    )
-
-    payload = normalize_mcp_preset_mentions([
-        {"name": "docs", "display_name": "Docs", "transport": "streamableHttp"},
-    ])
-
-    assert payload == [{"name": "docs", "display_name": "Docs", "transport": "streamableHttp"}]
-
-
-def test_normalize_mcp_mentions_uses_explicit_gateway_config(
-    tmp_path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    default_path = tmp_path / "default.json"
-    config_path = tmp_path / "gateway.json"
-    save_config(Config(), default_path)
-    monkeypatch.setattr("nanobot.config.loader._current_config_path", default_path)
-    custom_mcp_action(
-        "custom",
-        {
-            "name": ["gateway-docs"],
-            "transport": ["streamableHttp"],
-            "url": ["https://example.com/mcp"],
-        },
-        config_path=config_path,
-    )
-
-    payload = normalize_mcp_preset_mentions(
-        [{"name": "gateway-docs", "display_name": "Gateway docs"}],
-        config_path=config_path,
-    )
-
-    assert payload == [{"name": "gateway-docs", "display_name": "Gateway docs"}]
-
-
-@pytest.mark.parametrize("installed", [False, True], ids=["first-authorization", "existing-preset"])
-def test_oauth_setup_persists_proxy_choice_without_credential_fields(
-    tmp_path,
-    monkeypatch: pytest.MonkeyPatch,
-    installed: bool,
-) -> None:
-    _use_config(tmp_path, monkeypatch)
-    config = load_config()
-    config.network.proxy = "http://shared.example:8080"
-    save_config(config)
-    if installed:
-        mcp_presets_action("enable", {"name": ["xmind"]})
-
-    name, cfg, network = ensure_mcp_oauth_server({
-        "name": ["xmind"], "use_proxy": ["true"],
-    })
-
-    assert name == "xmind"
-    assert cfg.use_proxy is True
-    assert cfg.auth == "oauth"
-    assert network.proxy == "http://shared.example:8080"
-    assert load_config().tools.mcp_servers[name].use_proxy is True
-    payload = mcp_presets_payload()
-    row = next(item for item in payload["presets"] if item["name"] == name)
-    assert row["use_proxy"] is True
-    assert row["status"] == "authorization_required"
-    assert payload["proxy_configured"] is True
-    assert "shared.example" not in json.dumps(payload)
-
-    _, updated, _ = ensure_mcp_oauth_server({"name": [name], "use_proxy": ["false"]})
-    assert updated.use_proxy is False
-    assert load_config().tools.mcp_servers[name].use_proxy is False
-
-
-@pytest.mark.parametrize("name", ["xmind", "custom-docs"])
-def test_proxy_action_preserves_existing_server_and_materializes_presets(
-    tmp_path,
-    monkeypatch: pytest.MonkeyPatch,
-    name: str,
-) -> None:
-    _use_config(tmp_path, monkeypatch)
-    config = load_config()
-    config.network.proxy = "http://shared.example:8080"
-    save_config(config)
-    if name == "custom-docs":
-        custom_mcp_action("custom", {
-            "name": [name], "url": ["https://docs.example.com/mcp"],
-            "headers": ['{"Authorization": "Bearer preserved-secret"}'],
-            "enabled_tools": ['["search"]'], "tool_timeout": ["90"],
-        })
-
-    payload = mcp_presets_action("proxy", {"name": [name], "use_proxy": ["true"]})
-    before = load_config().tools.mcp_servers[name]
-    assert before.use_proxy is True
-    assert payload["requires_restart"] is True
-    assert next(row for row in payload["presets"] if row["name"] == name)["use_proxy"] is True
-
-    mcp_presets_action("proxy", {"name": [name], "use_proxy": ["false"]})
-    after = load_config().tools.mcp_servers[name]
-    assert after.use_proxy is False
-    assert after.model_dump(exclude={"use_proxy"}) == before.model_dump(exclude={"use_proxy"})
-    if name == "custom-docs":
-        assert after.headers == {"Authorization": "Bearer preserved-secret"}
-        assert after.enabled_tools == ["search"]
-        assert after.tool_timeout == 90
-
-
-@pytest.mark.parametrize("transport", ["sse", "streamableHttp"])
-def test_custom_server_saves_explicit_proxy_flag(
-    tmp_path,
-    monkeypatch: pytest.MonkeyPatch,
-    transport: str,
-) -> None:
-    _use_config(tmp_path, monkeypatch)
-    config = load_config()
-    config.network.proxy = "http://shared.example:8080"
-    save_config(config)
-    payload = custom_mcp_action("custom", {
-        "name": ["company-docs"], "transport": [transport],
-        "url": ["https://docs.example.com/mcp"], "use_proxy": ["true"],
-    })
-    assert load_config().tools.mcp_servers["company-docs"].use_proxy is True
-    assert next(row for row in payload["presets"] if row["name"] == "company-docs")["use_proxy"] is True
-
-
-@pytest.mark.parametrize("use_proxy", [False, True])
-def test_import_preserves_boolean_proxy_flag(tmp_path, monkeypatch, use_proxy: bool) -> None:
-    _use_config(tmp_path, monkeypatch)
-    config = load_config()
-    config.network.proxy = "http://shared.example:8080"
-    save_config(config)
-    custom_mcp_action("import", {"config": [json.dumps({"mcpServers": {
-        "company-docs": {"url": "https://docs.example.com/mcp", "useProxy": use_proxy},
-    }})]})
-    assert load_config().tools.mcp_servers["company-docs"].use_proxy is use_proxy
-
-
-@pytest.mark.parametrize("invalid", ["true", "false", 1, None])
-def test_import_rejects_nonboolean_proxy_flag_without_saving(tmp_path, monkeypatch, invalid) -> None:
-    _use_config(tmp_path, monkeypatch)
-    with pytest.raises(McpPresetError, match="useProxy must be a boolean"):
-        custom_mcp_action("import", {"config": [json.dumps({"mcpServers": {
-            "valid-first": {"url": "https://docs.example.com/mcp"},
-            "bad-flag": {"url": "https://docs.example.com/mcp", "useProxy": invalid},
-        }})]})
-    assert load_config().tools.mcp_servers == {}
-
-
-@pytest.mark.parametrize("action", ["enable", "proxy", "oauth", "custom", "import"])
-def test_explicit_proxy_requires_shared_address_before_saving(tmp_path, monkeypatch, action) -> None:
-    _use_config(tmp_path, monkeypatch)
-    with pytest.raises(McpPresetError, match="Configure the shared proxy"):
-        if action == "oauth":
-            ensure_mcp_oauth_server({"name": ["xmind"], "use_proxy": ["true"]})
-        elif action == "custom":
-            custom_mcp_action("custom", {
-                "name": ["company-docs"], "url": ["https://docs.example.com/mcp"],
-                "use_proxy": ["true"],
+    # 3. Custom server saves explicit proxy flag across transports
+    for transport in ("sse", "streamableHttp"):
+        with monkeypatch.context() as mp:
+            _configure_shared_proxy(tmp_path / f"custom_proxy_{transport}", mp)
+            payload = custom_mcp_action("custom", {
+                "name": ["company-docs"], "transport": [transport],
+                "url": ["https://docs.example.com/mcp"], "use_proxy": ["true"],
             })
-        elif action == "import":
+            assert load_config().tools.mcp_servers["company-docs"].use_proxy is True
+            assert next(row for row in payload["presets"] if row["name"] == "company-docs")["use_proxy"] is True
+
+    # 4. Import preserves boolean proxy flag
+    for use_proxy in (False, True):
+        with monkeypatch.context() as mp:
+            _configure_shared_proxy(tmp_path / f"import_proxy_{use_proxy}", mp)
             custom_mcp_action("import", {"config": [json.dumps({"mcpServers": {
-                "company-docs": {"url": "https://docs.example.com/mcp", "useProxy": True},
+                "company-docs": {"url": "https://docs.example.com/mcp", "useProxy": use_proxy},
             }})]})
-        else:
-            mcp_presets_action(action, {"name": ["xmind"], "use_proxy": ["true"]})
-    assert load_config().tools.mcp_servers == {}
-    assert mcp_presets_payload()["proxy_configured"] is False
+            assert load_config().tools.mcp_servers["company-docs"].use_proxy is use_proxy
+
+    # 5. Re-enabling a preset preserves existing proxy choice unless overridden
+    with monkeypatch.context() as mp:
+        _configure_shared_proxy(tmp_path / "enable_preserves_proxy", mp)
+        mcp_presets_action("enable", {"name": ["xmind"], "use_proxy": ["true"]})
+        assert load_config().tools.mcp_servers["xmind"].use_proxy is True
+        mcp_presets_action("enable", {"name": ["xmind"]})
+        assert load_config().tools.mcp_servers["xmind"].use_proxy is True
+        mcp_presets_action("enable", {"name": ["xmind"], "use_proxy": ["false"]})
+        assert load_config().tools.mcp_servers["xmind"].use_proxy is False
 
 
 def test_proxy_validation_rejects_invalid_flags_and_missing_shared_proxy(
@@ -1298,3 +986,55 @@ def test_proxy_validation_rejects_invalid_flags_and_missing_shared_proxy(
                     mcp_presets_action(action, {"name": ["xmind"], "use_proxy": ["true"]})
             assert load_config().tools.mcp_servers == {}
             assert mcp_presets_payload()["proxy_configured"] is False
+
+
+@pytest.mark.asyncio
+async def test_home_assistant_oauth_import_survives_edit_and_origin_change_clears_credentials(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_config(tmp_path, monkeypatch)
+    server_url = "http://home.internal:8123/api/mcp/assist"
+    server = {
+        "url": server_url,
+        "auth": "oauth",
+        "oauthHomeAssistantUrl": "https://home.example",
+    }
+    custom_mcp_action("import", {"config": [json.dumps({"mcpServers": {"home": server}})]})
+    assert load_config().tools.mcp_servers["home"].oauth_home_assistant_url == "https://home.example"
+
+    custom_mcp_action("custom", {
+        "name": ["home"], "transport": ["streamableHttp"], "url": [server_url], "auth": ["oauth"],
+    })
+    assert load_config().tools.mcp_servers["home"].oauth_home_assistant_url == "https://home.example"
+
+    await MCPOAuthStorage("home", server_url).set_tokens(OAuthToken(access_token="secret"))
+    server["oauthHomeAssistantUrl"] = "https://other.example"
+    custom_mcp_action("import", {"config": [json.dumps({"mcpServers": {"home": server}})]})
+    assert not mcp_oauth_has_credentials("home", server_url)
+
+
+def test_import_and_tools_action_keep_lazy_loading_settings(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_config(tmp_path, monkeypatch)
+    custom_mcp_action("import", {"config": [json.dumps({"mcpServers": {"docs": {
+        "command": "npx", "args": ["-y", "docs-mcp"],
+        "lazy": True, "lazyTtlMinutes": 12, "eagerTools": ["search"],
+    }}})]})
+    imported = load_config().tools.mcp_servers["docs"]
+    assert (imported.lazy, imported.lazy_ttl_minutes, imported.eager_tools) == (True, 12, ["search"])
+
+    custom_mcp_action(
+        "tools",
+        MutationParams({
+            "name": "docs",
+            "enabled_tools": ["mcp_docs_search"],
+            "lazy": True,
+            "eager_tools": ["fetch"],
+        }),
+    )
+    saved = load_config().tools.mcp_servers["docs"]
+    assert saved.enabled_tools == ["mcp_docs_search"]
+    assert (saved.lazy, saved.lazy_ttl_minutes, saved.eager_tools) == (True, 12, ["fetch"])

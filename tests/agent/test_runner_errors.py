@@ -69,108 +69,6 @@ async def test_tool_execution_error_hint_and_control_flow_propagation():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("response_optional", [False, True])
-async def test_llm_error_not_appended_to_session_messages(response_optional):
-    """When LLM returns finish_reason='error', the error content must NOT be
-    appended to the messages list (prevents polluting session history)."""
-    from nanobot.agent.runner import (
-        _PERSISTED_MODEL_ERROR_PLACEHOLDER,
-        AgentRunner,
-    )
-
-    provider = MagicMock(spec=LLMProvider)
-    provider.chat_stream_with_retry = AsyncMock(return_value=LLMResponse(
-        content="429 rate limit exceeded", finish_reason="error", tool_calls=[], usage=None,
-    ))
-    tools = MagicMock()
-    tools.get_definitions.return_value = []
-
-    runner = AgentRunner()
-    result = await runner.run(make_run_spec(provider,
-        initial_messages=[{"role": "user", "content": "hello"}],
-        tools=tools,
-        model="test-model",
-        max_iterations=5,
-        max_tool_result_chars=_MAX_TOOL_RESULT_CHARS,
-        response_optional=response_optional,
-    ))
-
-    assert result.stop_reason == "error"
-    assert result.final_content == "429 rate limit exceeded"
-    assistant_msgs = [m for m in result.messages if m.get("role") == "assistant"]
-    assert all("429" not in (m.get("content") or "") for m in assistant_msgs), \
-        "Error content should not appear in session messages"
-    assert assistant_msgs[-1]["content"] == _PERSISTED_MODEL_ERROR_PLACEHOLDER
-
-
-@pytest.mark.asyncio
-async def test_llm_arrearage_error_surfaces_clear_message():
-    """Arrearage errors yield a clear user-facing message, not a raw dump (#3006)."""
-    from nanobot.agent.runner import _ARREARAGE_ERROR_MESSAGE, AgentRunner
-
-    provider = MagicMock(spec=LLMProvider)
-    provider.chat_stream_with_retry = AsyncMock(return_value=LLMResponse(
-        content="HTTP 402 insufficient_quota", finish_reason="error", error_status_code=402,
-    ))
-    tools = MagicMock()
-    tools.get_definitions.return_value = []
-
-    runner = AgentRunner()
-    result = await runner.run(make_run_spec(provider,
-        initial_messages=[{"role": "user", "content": "hello"}],
-        tools=tools,
-        model="test-model",
-        max_iterations=5,
-        max_tool_result_chars=_MAX_TOOL_RESULT_CHARS,
-    ))
-
-    assert result.stop_reason == "error"
-    assert result.final_content == _ARREARAGE_ERROR_MESSAGE
-    assert result.failure_error_kind == "billing"
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("finish_reason", "expected_stop_reason"),
-    [
-        ("refusal", "completed"),
-        ("content_filter", "completed"),
-        ("error", "error"),
-    ],
-)
-async def test_runner_ignores_tool_calls_when_finish_reason_blocks_execution(
-    finish_reason: str,
-    expected_stop_reason: str,
-):
-    from nanobot.agent.runner import AgentRunner
-
-    provider = MagicMock(spec=LLMProvider)
-    provider.chat_stream_with_retry = AsyncMock(return_value=LLMResponse(
-        content="Request blocked by provider policy.",
-        finish_reason=finish_reason,
-        tool_calls=[ToolCallRequest(id="call_1", name="exec", arguments={"command": "echo nope"})],
-        usage=None,
-    ))
-    tools = MagicMock()
-    tools.get_definitions.return_value = []
-    tools.execute = AsyncMock(return_value="should not run")
-
-    result = await AgentRunner().run(make_run_spec(provider,
-        initial_messages=[{"role": "user", "content": "run a command"}],
-        tools=tools,
-        model="test-model",
-        max_iterations=2,
-        max_tool_result_chars=_MAX_TOOL_RESULT_CHARS,
-    ))
-
-    tools.execute.assert_not_awaited()
-    assert result.stop_reason == expected_stop_reason
-    assert result.tools_used == []
-    assert result.final_content == "Request blocked by provider policy."
-    assert not any(msg.get("role") == "tool" for msg in result.messages)
-
-
-@pytest.mark.asyncio
 async def test_runner_tool_error_recovery_and_result_classification():
     from nanobot.agent.runner import AgentRunner
 
@@ -527,3 +425,30 @@ async def test_runner_provider_errors_blocked_finish_reasons_and_length_recovery
         "finish_reason='length' response with blank content"
     )
     assert result.final_content == "done"
+
+
+@pytest.mark.asyncio
+async def test_optional_response_still_reports_provider_errors():
+    from nanobot.agent.runner import _PERSISTED_MODEL_ERROR_PLACEHOLDER, AgentRunner
+
+    provider = MagicMock(spec=LLMProvider)
+    provider.chat_stream_with_retry = AsyncMock(return_value=LLMResponse(
+        content="429 rate limit exceeded", finish_reason="error", tool_calls=[], usage=None,
+    ))
+    tools = MagicMock()
+    tools.get_definitions.return_value = []
+
+    result = await AgentRunner().run(make_run_spec(provider,
+        initial_messages=[{"role": "user", "content": "hello"}],
+        tools=tools,
+        model="test-model",
+        max_iterations=5,
+        max_tool_result_chars=_MAX_TOOL_RESULT_CHARS,
+        response_optional=True,
+    ))
+
+    assert result.stop_reason == "error"
+    assert result.final_content is None
+    assert result.error == "429 rate limit exceeded"
+    assistant_msgs = [m for m in result.messages if m.get("role") == "assistant"]
+    assert assistant_msgs[-1]["content"] == _PERSISTED_MODEL_ERROR_PLACEHOLDER

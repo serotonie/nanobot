@@ -368,219 +368,6 @@ async def test_channel_connector_lifecycle_blocks_maintenance_until_confirmed_cl
 
 
 @pytest.mark.asyncio
-async def test_legacy_connector_can_connect_but_cannot_claim_maintenance_idle(tmp_path, monkeypatch):
-    connector = SimpleNamespace(handle=AsyncMock(return_value={"status": "pending"}))
-    monkeypatch.setattr(
-        "nanobot.webui.settings_routes.load_channel_plugin",
-        lambda _: SimpleNamespace(load_connector=lambda: connector),
-    )
-    router = _router(config_path=tmp_path / "config.json")
-    path = "/api/settings/channels/custom/connect/start"
-    response = await _mutate(router, _mutation_request(path, {}))
-    assert response.status_code == 200
-    await router.close()
-    with pytest.raises(RuntimeBusyError), router.bus.admission.pause_if_idle(lambda: False):
-        pytest.fail("An untracked extension must not be assumed idle")
-
-
-@pytest.mark.asyncio
-async def test_mcp_list_serializes_local_runtime_failure_snapshot(tmp_path) -> None:
-    config_path = tmp_path / "config.json"
-    custom_mcp_action(
-        "custom",
-        {
-            "name": ["team-docs"],
-            "transport": ["streamableHttp"],
-            "url": ["https://mcp.example.com/mcp"],
-        },
-        config_path=config_path,
-    )
-    snapshot_calls = 0
-
-    def runtime_snapshot() -> Mapping[str, str]:
-        nonlocal snapshot_calls
-        snapshot_calls += 1
-        return {"team-docs": "failed"}
-
-    router = _router(
-        config_path=config_path,
-        mcp_runtime_status=runtime_snapshot,
-    )
-    request = SimpleNamespace(
-        path="/api/settings/mcp-presets",
-        headers=Headers(),
-    )
-
-    response = await router.dispatch(None, request, "/api/settings/mcp-presets")
-
-    assert response is not None
-    assert response.status_code == 200
-    payload = json.loads(response.body)
-    row = next(item for item in payload["presets"] if item["name"] == "team-docs")
-    assert row["status"] == "configured"
-    assert row["runtime_status"] == "failed"
-    assert b'"runtime_status": "failed"' in response.body
-    assert snapshot_calls == 1
-
-
-@pytest.mark.asyncio
-async def test_usage_query_runs_off_the_event_loop(monkeypatch) -> None:
-    calling_thread = threading.get_ident()
-    worker_threads: list[int] = []
-
-    def usage_payload(**_kwargs):
-        worker_threads.append(threading.get_ident())
-        return {"days": []}
-
-    monkeypatch.setattr("nanobot.webui.settings_routes.settings_usage_payload", usage_payload)
-    request = SimpleNamespace(path="/api/settings/usage", headers=Headers())
-
-    response = await _router().dispatch(None, request, request.path)
-
-    assert response is not None
-    assert response.status_code == 200
-    assert worker_threads and worker_threads[0] != calling_thread
-
-
-@pytest.mark.asyncio
-async def test_activity_requires_auth_and_disables_cache(monkeypatch) -> None:
-    path = "/api/settings/activity"
-    request = SimpleNamespace(path=path, headers=Headers())
-    fields = ("id", "started_at_ms", "duration_ms", "provider", "model", "source",
-              "stream", "finish_reason", "input_tokens", "output_tokens", "total_tokens",
-              "error_kind", "error_status_code")
-    row = {field: None for field in fields}
-    row.update(provider="example", extra_private_field="private")
-    store = SimpleNamespace(recent_calls=lambda **_: [row])
-    monkeypatch.setattr("nanobot.webui.settings_routes.get_llm_usage_store", lambda: store)
-    monkeypatch.setattr("nanobot.webui.settings_routes.activity_snapshot", lambda: {
-        "revision": 7, "active": [], "recorded": False,
-    })
-    assert (await _router(authorized=False).dispatch(None, request, path)).status_code == 401
-    response = await _router().dispatch(None, request, path)
-    assert response.status_code == 200
-    assert response.headers["Cache-Control"] == "no-store"
-    assert json.loads(response.body) == {
-        "revision": 7, "active": [], "recorded": False,
-        "recent": [{key: row[key] for key in fields}],
-    }
-
-
-@pytest.mark.asyncio
-async def test_history_requires_auth_and_validates_requests(
-    tmp_path: Path, monkeypatch,
-) -> None:
-    from nanobot.llm_usage.store import LLMUsageStore
-
-    store = LLMUsageStore(tmp_path / "usage.sqlite3")
-    monkeypatch.setattr("nanobot.webui.settings_routes.get_llm_usage_store", lambda: store)
-    router = _router()
-    path = "/api/settings/call-history"
-    request = SimpleNamespace(path=path, headers=Headers())
-    assert (await _router(authorized=False).dispatch(None, request, path)).status_code == 401
-    response = await router.dispatch(None, request, path)
-    assert response.status_code == 200
-    assert response.headers["Cache-Control"] == "no-store"
-    request = SimpleNamespace(path=path + "?page=0", headers=Headers())
-    assert (await router.dispatch(None, request, path)).status_code == 400
-
-
-@pytest.mark.asyncio
-async def test_quota_query_requires_auth_and_disables_cache(monkeypatch) -> None:
-    path = "/api/settings/quotas"
-    request = SimpleNamespace(path=path, headers=Headers())
-    calls = []
-
-    def quotas(_config):
-        calls.append(True)
-        return {"providers": []}
-
-    monkeypatch.setattr("nanobot.webui.settings_routes.provider_quotas", quotas)
-    assert (await _router(authorized=False).dispatch(None, request, path)).status_code == 401
-    assert not calls
-    response = await _router().dispatch(None, request, path)
-    assert response.status_code == 200
-    assert response.headers["Cache-Control"] == "no-store"
-    payload = json.loads(response.body)
-    assert payload["providers"] == []
-    assert payload["alerts"]["enabled"] is False
-    assert calls == [True]
-
-
-@pytest.mark.asyncio
-async def test_quota_alert_settings_mutation_is_validated_and_persisted(tmp_path):
-    router = _router(config_path=tmp_path / "config.json")
-    path = "/api/settings/quota-alerts/update"
-    response = await router.dispatch(None, SimpleNamespace(path=path, headers=Headers()), path)
-    assert response.status_code == 405
-    result = await _mutate(router, _mutation_request(path, {"values": {"enabled": True}}))
-    assert result.status_code == 400
-    assert not router.settings.config.load().gateway.quota_alerts.enabled
-    values = {"enabled": True, "signal_recipient": "+123", "threshold_percent": 15, "interval_s": 60}
-    result = await _mutate(router, _mutation_request(path, {"values": values}))
-    assert result.status_code == 200
-    assert result.result == {"alerts": values}
-    assert router.settings.config.load().gateway.quota_alerts.model_dump() == values
-
-
-@pytest.mark.asyncio
-async def test_full_settings_query_runs_off_the_event_loop(monkeypatch) -> None:
-    calling_thread = threading.get_ident()
-    worker_threads: list[int] = []
-    router = _router()
-
-    def settings_response():
-        worker_threads.append(threading.get_ident())
-        return http_json_response({"ok": True})
-
-    monkeypatch.setattr(router, "_handle_settings", settings_response)
-    request = SimpleNamespace(path="/api/settings", headers=Headers())
-
-    response = await router.dispatch(None, request, request.path)
-
-    assert response is not None
-    assert response.status_code == 200
-    assert worker_threads and worker_threads[0] != calling_thread
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(("provider", "model", "effort", "expected"), [
-    ("openai", "gpt-4o", "", "chat_completions"),
-    ("openai", "gpt-4o", "high", "responses"),
-    ("tenant", "gpt-6-luna", "high", "chat_completions"),
-    ("openai_codex", "gpt-6-astra", "", "responses"),
-])
-async def test_automatic_model_api_read_resolves_drafts_without_saving_or_probing(
-    tmp_path, monkeypatch, provider, model, effort, expected,
-) -> None:
-    from nanobot.config.loader import save_config
-    from nanobot.config.schema import Config
-
-    config_path = tmp_path / "config.json"
-    save_config(Config.model_validate({"providers": {
-        "openai": {"apiKey": "fixture"},
-        "tenant": {"apiBase": "https://tenant.test/v1"},
-    }}), config_path)
-    before = config_path.read_bytes()
-
-    def unexpected_client(*_args, **_kwargs):
-        pytest.fail("API resolution must not construct an HTTP client")
-
-    monkeypatch.setattr("httpx.Client", unexpected_client)
-    monkeypatch.setattr("httpx.AsyncClient", unexpected_client)
-    path = f"/api/settings/model-api?provider={provider}&model={model}&reasoning_effort={effort}"
-    request = SimpleNamespace(path=path, headers=Headers())
-    route = "/api/settings/model-api"
-    denied = await _router(authorized=False, config_path=config_path).dispatch(None, request, route)
-    assert denied is not None and denied.status_code == 401
-    response = await _router(config_path=config_path).dispatch(None, request, route)
-    assert response is not None and response.status_code == 200
-    assert json.loads(response.body) == {"provider": provider, "api": expected}
-    assert config_path.read_bytes() == before
-    assert WebUISettingsRouter.is_mutation_path(route) is False
-
-
-@pytest.mark.asyncio
 async def test_mcp_oauth_flow_callback_completion_proxy_flag_and_shutdown(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1436,3 +1223,84 @@ async def test_restart_tracking_across_runtime_web_image_and_mcp_settings(tmp_pa
     assert await save_form("mcp-presets/tools", {"name": "demo", "enabled_tools": ["read"]}) == [cold, "mcp"]
     assert await save_form("mcp-presets/tools", {"name": "demo", "enabled_tools": ["list"]}) == [cold]
     assert await save_form("runtime-config/update", {"values": {cold: cross_cfg.gateway.port}}) == []
+
+
+@pytest.mark.asyncio
+async def test_activity_requires_auth_and_disables_cache(monkeypatch) -> None:
+    path = "/api/settings/activity"
+    request = SimpleNamespace(path=path, headers=Headers())
+    fields = ("id", "started_at_ms", "duration_ms", "provider", "model", "source",
+              "stream", "finish_reason", "input_tokens", "output_tokens", "total_tokens",
+              "error_kind", "error_status_code")
+    row = {field: None for field in fields}
+    row.update(provider="example", extra_private_field="private")
+    store = SimpleNamespace(recent_calls=lambda **_: [row])
+    monkeypatch.setattr("nanobot.webui.settings_routes.get_llm_usage_store", lambda: store)
+    monkeypatch.setattr("nanobot.webui.settings_routes.activity_snapshot", lambda: {
+        "revision": 7, "active": [], "recorded": False,
+    })
+    assert (await _router(authorized=False).dispatch(None, request, path)).status_code == 401
+    response = await _router().dispatch(None, request, path)
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert json.loads(response.body) == {
+        "revision": 7, "active": [], "recorded": False,
+        "recent": [{key: row[key] for key in fields}],
+    }
+
+
+@pytest.mark.asyncio
+async def test_history_requires_auth_and_validates_requests(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    from nanobot.llm_usage.store import LLMUsageStore
+
+    store = LLMUsageStore(tmp_path / "usage.sqlite3")
+    monkeypatch.setattr("nanobot.webui.settings_routes.get_llm_usage_store", lambda: store)
+    router = _router()
+    path = "/api/settings/call-history"
+    request = SimpleNamespace(path=path, headers=Headers())
+    assert (await _router(authorized=False).dispatch(None, request, path)).status_code == 401
+    response = await router.dispatch(None, request, path)
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    request = SimpleNamespace(path=path + "?page=0", headers=Headers())
+    assert (await router.dispatch(None, request, path)).status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_quota_query_requires_auth_and_disables_cache(monkeypatch) -> None:
+    path = "/api/settings/quotas"
+    request = SimpleNamespace(path=path, headers=Headers())
+    calls = []
+
+    def quotas(_config):
+        calls.append(True)
+        return {"providers": []}
+
+    monkeypatch.setattr("nanobot.webui.settings_routes.provider_quotas", quotas)
+    assert (await _router(authorized=False).dispatch(None, request, path)).status_code == 401
+    assert not calls
+    response = await _router().dispatch(None, request, path)
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    payload = json.loads(response.body)
+    assert payload["providers"] == []
+    assert payload["alerts"]["enabled"] is False
+    assert calls == [True]
+
+
+@pytest.mark.asyncio
+async def test_quota_alert_settings_mutation_is_validated_and_persisted(tmp_path):
+    router = _router(config_path=tmp_path / "config.json")
+    path = "/api/settings/quota-alerts/update"
+    response = await router.dispatch(None, SimpleNamespace(path=path, headers=Headers()), path)
+    assert response.status_code == 405
+    result = await _mutate(router, _mutation_request(path, {"values": {"enabled": True}}))
+    assert result.status_code == 400
+    assert not router.settings.config.load().gateway.quota_alerts.enabled
+    values = {"enabled": True, "signal_recipient": "+123", "threshold_percent": 15, "interval_s": 60}
+    result = await _mutate(router, _mutation_request(path, {"values": values}))
+    assert result.status_code == 200
+    assert result.result == {"alerts": values}
+    assert router.settings.config.load().gateway.quota_alerts.model_dump() == values

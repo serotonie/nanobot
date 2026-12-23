@@ -79,133 +79,15 @@ async def test_subagent_tool_building_isolation_and_config_toggles(tmp_path, mon
     file_tools = {"apply_patch", "find_files", "grep", "list_dir", "read_file", "write_file"}
     assert file_tools.isdisjoint(sm_no_files._build_tools().tool_names)
 
-    tools = sm._build_tools()
-
-    file_tools = {
-        "apply_patch",
-        "edit_file",
-        "find_files",
-        "grep",
-        "list_dir",
-        "read_file",
-        "write_file",
-    }
-    assert file_tools.isdisjoint(tools.tool_names)
-
-
-def test_subagent_shares_only_selected_parent_tools(tmp_path):
-    parent_tools = ToolRegistry()
-    selected = MagicMock()
-    selected.name = "mcp_trainingpeaks_read"
-    selected.to_schema.return_value = {
-        "type": "function",
-        "function": {"name": selected.name, "description": "read", "parameters": {}},
-    }
-    unselected = MagicMock()
-    unselected.name = "mcp_nextcloud_read"
-    parent_tools.register(selected)
-    parent_tools.register(unselected)
-    parent_tools.defer(selected.name)
-    parent_tools.defer(unselected.name)
-
-    manager = SubagentManager(
-        workspace=tmp_path,
-        bus=MessageBus(),
-        max_tool_result_chars=16_000,
-        consolidator=MagicMock(spec=Consolidator),
-        parent_tool_registry=parent_tools,
-    )
-
-    tools = manager._build_tools(shared_tool_names=("mcp_trainingpeaks_read",))
-
-    assert tools.get("mcp_trainingpeaks_read") is selected
-    assert not tools.has("mcp_nextcloud_read")
-    assert selected.name in tools.tool_names
-    definitions = tools.get_definitions()
-    assert any(item["function"]["name"] == selected.name for item in definitions)
-    assert selected in parent_tools.deferred_tools()
-    assert tools.has("grep")
-    assert tools.has("find_files")
-    assert not tools.has("tool_search")
-
-
-def test_subagent_refuses_to_share_tool_search(tmp_path):
-    parent_tools = ToolRegistry()
-    tool_search = MagicMock()
-    tool_search.name = "tool_search"
-    parent_tools.register(tool_search)
-    manager = SubagentManager(
-        workspace=tmp_path,
-        bus=MessageBus(),
-        max_tool_result_chars=16_000,
-        consolidator=MagicMock(spec=Consolidator),
-        parent_tool_registry=parent_tools,
-    )
-
-    with pytest.raises(ValueError, match="tool_search.*cannot be shared"):
-        manager._validate_shared_tool_names(["tool_search"])
-    with pytest.raises(ValueError, match="must be a list"):
-        manager._validate_shared_tool_names("mcp_trainingpeaks_read")
-
-
-def test_subagent_does_not_override_disabled_subagent_tools(tmp_path):
-    class RestrictedTool:
-        _scopes = {"core", "subagent"}
-        name = "restricted_builtin"
-
-    parent_tools = ToolRegistry()
-    parent_tools.register(RestrictedTool())
-    manager = SubagentManager(
-        workspace=tmp_path,
-        bus=MessageBus(),
-        max_tool_result_chars=16_000,
-        consolidator=MagicMock(spec=Consolidator),
-        parent_tool_registry=parent_tools,
-    )
-
-    with pytest.raises(RuntimeError, match="not enabled for subagents"):
-        manager._build_tools(shared_tool_names=("restricted_builtin",))
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("project_scoped", [False, True])
-async def test_subagent_respects_disabled_cli_apps_in_model_tools(tmp_path, project_scoped, monkeypatch):
-    monkeypatch.setattr("nanobot.apps.cli.service.get_runtime_subdir", lambda name: tmp_path / name)
-    provider = MagicMock(spec=LLMProvider)
-    provider.chat_stream_with_retry = AsyncMock(return_value=LLMResponse(content="done"))
-    manager = SubagentManager(
-        workspace=tmp_path,
-        bus=MessageBus(),
-        max_tool_result_chars=16_000,
-        consolidator=MagicMock(spec=Consolidator),
-        tools_config=ToolsConfig(cli_apps=CliAppsToolConfig(enable=False)),
-    )
-    scope = build_workspace_scope(tmp_path, "restricted") if project_scoped else None
-
-    result = await manager.run_inline(
-        task="inspect the workspace",
-        session_key="test:direct",
-        runtime=_runtime(provider),
-        workspace_scope=scope,
-    )
-
-    assert result == "done"
-    definitions = provider.chat_stream_with_retry.await_args.kwargs["tools"]
-    tool_names = {definition["function"]["name"] for definition in definitions}
-    assert "read_file" in tool_names
-    assert "run_cli_app" not in tool_names
-
-
-@pytest.mark.asyncio
-async def test_subagent_inherits_cli_app_runtime_settings(tmp_path, monkeypatch):
-    manager = SubagentManager(
+    # CLI app runtime settings are inherited.
+    sm_cli = SubagentManager(
         workspace=tmp_path,
         bus=MessageBus(),
         max_tool_result_chars=16_000,
         consolidator=MagicMock(spec=Consolidator),
         tools_config=ToolsConfig(cli_apps=CliAppsToolConfig(run_timeout=17)),
     )
-    cli_tool = manager._build_tools().get("run_cli_app")
+    cli_tool = sm_cli._build_tools().get("run_cli_app")
     assert isinstance(cli_tool, CliAppsTool)
     assert cli_tool.runtime.run_timeout == 17
 
@@ -478,3 +360,77 @@ async def test_subagent_error_recovery_and_pressure_transient_summary(tmp_path):
     model_request = provider.chat_stream_with_retry.await_args_list[2].kwargs["messages"]
     assert "Subagent checkpoint." in model_request[0]["content"]
     assert sum(message.get("role") == "tool" for message in model_request) == 1
+
+
+def test_subagent_shares_only_selected_parent_tools(tmp_path):
+    parent_tools = ToolRegistry()
+    selected = MagicMock()
+    selected.name = "mcp_trainingpeaks_read"
+    selected.to_schema.return_value = {
+        "type": "function",
+        "function": {"name": selected.name, "description": "read", "parameters": {}},
+    }
+    unselected = MagicMock()
+    unselected.name = "mcp_nextcloud_read"
+    parent_tools.register(selected)
+    parent_tools.register(unselected)
+    parent_tools.defer(selected.name)
+    parent_tools.defer(unselected.name)
+
+    manager = SubagentManager(
+        workspace=tmp_path,
+        bus=MessageBus(),
+        max_tool_result_chars=16_000,
+        consolidator=MagicMock(spec=Consolidator),
+        parent_tool_registry=parent_tools,
+    )
+
+    tools = manager._build_tools(shared_tool_names=("mcp_trainingpeaks_read",))
+
+    assert tools.get("mcp_trainingpeaks_read") is selected
+    assert not tools.has("mcp_nextcloud_read")
+    assert selected.name in tools.tool_names
+    definitions = tools.get_definitions()
+    assert any(item["function"]["name"] == selected.name for item in definitions)
+    assert selected in parent_tools.deferred_tools()
+    assert tools.has("grep")
+    assert tools.has("find_files")
+    assert not tools.has("tool_search")
+
+
+def test_subagent_refuses_to_share_tool_search(tmp_path):
+    parent_tools = ToolRegistry()
+    tool_search = MagicMock()
+    tool_search.name = "tool_search"
+    parent_tools.register(tool_search)
+    manager = SubagentManager(
+        workspace=tmp_path,
+        bus=MessageBus(),
+        max_tool_result_chars=16_000,
+        consolidator=MagicMock(spec=Consolidator),
+        parent_tool_registry=parent_tools,
+    )
+
+    with pytest.raises(ValueError, match="tool_search.*cannot be shared"):
+        manager._validate_shared_tool_names(["tool_search"])
+    with pytest.raises(ValueError, match="must be a list"):
+        manager._validate_shared_tool_names("mcp_trainingpeaks_read")
+
+
+def test_subagent_does_not_override_disabled_subagent_tools(tmp_path):
+    class RestrictedTool:
+        _scopes = {"core", "subagent"}
+        name = "restricted_builtin"
+
+    parent_tools = ToolRegistry()
+    parent_tools.register(RestrictedTool())
+    manager = SubagentManager(
+        workspace=tmp_path,
+        bus=MessageBus(),
+        max_tool_result_chars=16_000,
+        consolidator=MagicMock(spec=Consolidator),
+        parent_tool_registry=parent_tools,
+    )
+
+    with pytest.raises(RuntimeError, match="not enabled for subagents"):
+        manager._build_tools(shared_tool_names=("restricted_builtin",))

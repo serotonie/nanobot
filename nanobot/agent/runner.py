@@ -860,7 +860,7 @@ class AgentRunner:
                     context.stop_reason = stop_reason
                     await hook.after_iteration(context)
                     break
-                final_content = EMPTY_FINAL_RESPONSE_MESSAGE
+                final_content = None
                 stop_reason = "empty_final_response"
                 error = stop_reason
                 context.final_content = None

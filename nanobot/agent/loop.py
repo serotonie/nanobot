@@ -21,10 +21,10 @@ from nanobot.agent import context as agent_context
 from nanobot.agent import model_presets as preset_helpers
 from nanobot.agent.autocompact import AutoCompact
 from nanobot.agent.automation_turns import (
-    AutomationTurnCoordinator,
-    AutomationTurnError,
     SILENT_COMPLETION_META,
     SILENT_COMPLETION_TOKEN,
+    AutomationTurnCoordinator,
+    AutomationTurnError,
 )
 from nanobot.agent.context import ContextBuilder, PersistedPromptContextResolver, TranscriptInput
 from nanobot.agent.execution_policy import ExecutionControlError, ExecutionPolicy, ExecutionScope

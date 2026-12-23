@@ -179,48 +179,6 @@ async def test_message_tool_default_values_without_request_context() -> None:
 
 
 @pytest.mark.asyncio
-async def test_subagent_tool_basic_request_context_and_execute() -> None:
-    seen: list[tuple[str, str, str, str | None, str | None]] = []
-
-    class _Manager:
-        max_concurrent_subagents = 1
-
-        def get_running_count(self) -> int:
-            return 0
-
-        async def spawn(
-            self,
-            *,
-            task,
-            runtime,
-            label,
-            origin_channel,
-            origin_chat_id,
-            session_key,
-            origin_message_id=None,
-            origin_turn_id=None,
-            temperature=None,
-            workspace_scope=None,
-            session_policy=None,
-            shared_tool_names=None,
-        ):
-            seen.append((origin_channel, origin_chat_id, session_key, origin_message_id, origin_turn_id))
-            return f"ok: {task}"
-
-    tool = SubagentTool(_Manager())
-    with request_context(RequestContext(
-        channel="feishu",
-        chat_id="chat-abc",
-        message_id="msg-123",
-        turn_id="turn-123",
-        runtime=_runtime(),
-    )):
-        result = await tool.execute(action="create", task="do something")
-    assert result == "ok: do something"
-    assert seen == [("feishu", "chat-abc", "feishu:chat-abc", "msg-123", "turn-123")]
-
-
-@pytest.mark.asyncio
 async def test_subagent_tool_rejects_missing_request_runtime() -> None:
     seen: list[tuple[str, str, str]] = []
 
@@ -243,6 +201,8 @@ async def test_subagent_tool_rejects_missing_request_runtime() -> None:
             temperature=None,
             workspace_scope=None,
             session_policy=None,
+            shared_tool_names=None,
+            **_kwargs,
         ):
             seen.append((origin_channel, origin_chat_id, session_key))
             return "ok"

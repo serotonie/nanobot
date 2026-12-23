@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
-from aiohttp import ClientSession
 from agent.session_helpers import make_agent_loop
+from aiohttp import ClientSession
 
 from nanobot.bus.queue import MessageBus
 from nanobot.channels.outbox import DeliveryOutbox

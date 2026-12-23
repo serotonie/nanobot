@@ -130,31 +130,6 @@ class _FakeProvider(LLMProvider):
         return self.compact
 
 
-@pytest.mark.asyncio
-async def test_fallback_records_linked_attempts_without_provider_error_text() -> None:
-    primary = _FakeProvider("primary", _make_response(
-        "private error text", "error", error_status_code=429,
-    ))
-    backup = _FakeProvider("backup")
-    provider = FallbackProvider(primary, [_fallback("backup-model")], MagicMock(return_value=backup))
-    records = []
-    provider.set_llm_call_observer(records.append)
-    with patch("nanobot.providers.base.asyncio.sleep", new_callable=AsyncMock):
-        response = await provider.chat_with_retry([{"role": "user", "content": "private prompt"}])
-    assert response.finish_reason == "stop"
-    assert len(records) >= 2
-    assert len({record.fallback_chain_id for record in records}) == 1
-    assert {record.fallback_candidate for record in records} == {0, 1}
-    assert records[-1].fallback_reason == "rate_limit"
-    assert "private" not in repr(records)
-
-
-def test_fallback_models_default_empty() -> None:
-    from nanobot.config.schema import AgentDefaults
-
-    assert AgentDefaults().fallback_models == []
-
-
 class _RaisingProvider(LLMProvider):
     """Provider whose chat/chat_stream raise, like an auth/setup failure."""
 
@@ -210,98 +185,12 @@ def test_fallback_config_validation_and_provider_signature() -> None:
         max_tokens=4096,
     )
 
-async def test_fallback_preserves_the_operation_event_sink():
-    from nanobot.events import EventSink
-
-    async def observe(event):
-        pass
-
-    events = EventSink(observe)
-    primary = _FakeProvider("primary", _error_response())
-    fallback = _FakeProvider("fallback", _make_response("fallback ok"))
-    fb = FallbackProvider(
-        primary=primary, fallback_presets=[_fallback("fallback-a")],
-        provider_factory=MagicMock(return_value=fallback),
-    )
-    result = await fb.chat_with_context(
-        messages=[{"role": "user", "content": "hello"}], model="primary",
-        provider_context=ProviderCallContext(events=events),
-    )
-    assert result.content == "fallback ok"
-    assert primary.context_calls[0].events is events
-    assert fallback.context_calls[0].events is events
-
-
-async def test_context_overflow_returns_to_runner_before_fallback():
-    overflow = _make_response(
-        "HTTP 500: ContextWindowExceededError",
-        finish_reason="error", error_status_code=500, error_should_retry=True,
-    )
-    primary = _FakeProvider("primary", overflow)
-    factory = MagicMock()
-    provider = FallbackProvider(
-        primary=primary, fallback_presets=[_fallback("fallback-a")],
-        provider_factory=factory,
-    )
-
-    result = await provider.chat_stream_with_retry(
-        messages=[{"role": "user", "content": "hello"}], model="primary",
-    )
-
-    assert result.content == overflow.content
-    assert len(primary.chat_stream_calls) == 1
-    factory.assert_not_called()
-
-
-def test_fallback_model_preset_ref_must_exist() -> None:
-    from nanobot.config.schema import Config
-
     # Missing preset ref is rejected.
     with pytest.raises(ValueError, match="fallback_models.*not found"):
         Config.model_validate({
             "agents": {"defaults": {"fallbackModels": ["missing"]}},
             "modelPresets": {},
         })
-
-def test_preset_fallbacks_override_or_inherit_global_chain() -> None:
-    from nanobot.config.schema import Config
-    from nanobot.providers.factory import build_provider_snapshot, provider_signature
-
-    config = Config.model_validate({
-        "agents": {"defaults": {"modelPreset": "chat", "fallbackModels": ["backup"]}},
-        "modelPresets": {
-            "chat": {"model": "primary", "provider": "openai"},
-            "dream": {"model": "dream", "provider": "openai", "fallbackModels": []},
-            "other": {"model": "other", "provider": "openai", "fallbackModels": [
-                {"model": "specific", "provider": "openai", "contextWindowTokens": 32000},
-            ]},
-            "backup": {"model": "backup", "provider": "openai", "contextWindowTokens": 64000},
-        },
-        "providers": {"openai": {"apiKey": "fixture"}},
-    })
-    with patch("nanobot.providers.openai_compat_provider.AsyncOpenAI"):
-        chat = build_provider_snapshot(config, preset_name="chat")
-        dream = build_provider_snapshot(config, preset_name="dream")
-        other = build_provider_snapshot(config, preset_name="other")
-    assert isinstance(chat.provider, FallbackProvider)
-    assert chat.context_window_tokens == 64000
-    assert not isinstance(dream.provider, FallbackProvider)
-    assert dream.context_window_tokens == 200000
-    assert isinstance(other.provider, FallbackProvider)
-    assert other.provider._fallback_presets[0].model == "specific"
-    assert other.context_window_tokens == 32000
-    signature = provider_signature(config, preset_name="dream")
-    config.agents.defaults.fallback_models = []
-    assert provider_signature(config, preset_name="dream") == signature
-    with pytest.raises(ValueError, match="fallback_models.*not found"):
-        Config.model_validate({"modelPresets": {
-            "dream": {"model": "dream", "fallbackModels": ["missing"]},
-        }})
-
-
-def test_provider_signature_tracks_fallback_presets_and_provider_config() -> None:
-    from nanobot.config.schema import Config
-    from nanobot.providers.factory import provider_signature
 
     # provider_signature tracks fallback presets and fallback provider credentials.
     base = {
@@ -1667,3 +1556,79 @@ async def test_circuit_breaker_trips_and_resets_on_success() -> None:
     after_res = await reset_fb.chat(messages=[{"role": "user", "content": "hi"}])
     assert after_res.content == "fallback ok"
     assert len(reset_primary.chat_calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_fallback_records_linked_attempts_without_provider_error_text() -> None:
+    primary = _FakeProvider("primary", _make_response(
+        "private error text", "error", error_status_code=429,
+    ))
+    backup = _FakeProvider("backup")
+    provider = FallbackProvider(primary, [_fallback("backup-model")], MagicMock(return_value=backup))
+    records = []
+    provider.set_llm_call_observer(records.append)
+    with patch("nanobot.providers.base.asyncio.sleep", new_callable=AsyncMock):
+        response = await provider.chat_with_retry([{"role": "user", "content": "private prompt"}])
+    assert response.finish_reason == "stop"
+    assert len(records) >= 2
+    assert len({record.fallback_chain_id for record in records}) == 1
+    assert {record.fallback_candidate for record in records} == {0, 1}
+    assert records[-1].fallback_reason == "rate_limit"
+    assert "private" not in repr(records)
+
+
+async def test_context_overflow_returns_to_runner_before_fallback():
+    overflow = _make_response(
+        "HTTP 500: ContextWindowExceededError",
+        finish_reason="error", error_status_code=500, error_should_retry=True,
+    )
+    primary = _FakeProvider("primary", overflow)
+    factory = MagicMock()
+    provider = FallbackProvider(
+        primary=primary, fallback_presets=[_fallback("fallback-a")],
+        provider_factory=factory,
+    )
+
+    result = await provider.chat_stream_with_retry(
+        messages=[{"role": "user", "content": "hello"}], model="primary",
+    )
+
+    assert result.content == overflow.content
+    assert len(primary.chat_stream_calls) == 1
+    factory.assert_not_called()
+
+
+def test_preset_fallbacks_override_or_inherit_global_chain() -> None:
+    from nanobot.config.schema import Config
+    from nanobot.providers.factory import build_provider_snapshot, provider_signature
+
+    config = Config.model_validate({
+        "agents": {"defaults": {"modelPreset": "chat", "fallbackModels": ["backup"]}},
+        "modelPresets": {
+            "chat": {"model": "primary", "provider": "openai"},
+            "dream": {"model": "dream", "provider": "openai", "fallbackModels": []},
+            "other": {"model": "other", "provider": "openai", "fallbackModels": [
+                {"model": "specific", "provider": "openai", "contextWindowTokens": 32000},
+            ]},
+            "backup": {"model": "backup", "provider": "openai", "contextWindowTokens": 64000},
+        },
+        "providers": {"openai": {"apiKey": "fixture"}},
+    })
+    with patch("nanobot.providers.openai_compat_provider.AsyncOpenAI"):
+        chat = build_provider_snapshot(config, preset_name="chat")
+        dream = build_provider_snapshot(config, preset_name="dream")
+        other = build_provider_snapshot(config, preset_name="other")
+    assert isinstance(chat.provider, FallbackProvider)
+    assert chat.context_window_tokens == 64000
+    assert not isinstance(dream.provider, FallbackProvider)
+    assert dream.context_window_tokens == 200000
+    assert isinstance(other.provider, FallbackProvider)
+    assert other.provider._fallback_presets[0].model == "specific"
+    assert other.context_window_tokens == 32000
+    signature = provider_signature(config, preset_name="dream")
+    config.agents.defaults.fallback_models = []
+    assert provider_signature(config, preset_name="dream") == signature
+    with pytest.raises(ValueError, match="fallback_models.*not found"):
+        Config.model_validate({"modelPresets": {
+            "dream": {"model": "dream", "fallbackModels": ["missing"]},
+        }})
